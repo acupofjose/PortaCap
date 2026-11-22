@@ -4,6 +4,8 @@
 //! combine what we *can* know (the active USB mode and measured timing) with
 //! optional vendor probes, and we label every answer with how sure we are.
 
+use std::time::{Duration, Instant};
+
 use crate::cadence::CadenceSnapshot;
 use crate::video_mode::VideoMode;
 
@@ -14,6 +16,10 @@ const BLACK_LUMA_THRESHOLD: u8 = 17;
 const NO_FRAMES_AFTER_MS: f64 = 1000.0;
 /// Frames needed before we judge brightness.
 const MIN_FRAMES_FOR_BLACK_CHECK: u64 = 30;
+/// How long "no picture" must hold before the help popup appears, in milliseconds.
+/// A capture session takes a moment to start, and the HDMI signal drops out
+/// briefly when a console changes resolution, so an instant popup would flash.
+pub const NO_PICTURE_GRACE_MS: u64 = 3000;
 /// Common source frame rates we snap the measured rate to.
 const COMMON_FRAME_RATES: [f64; 7] = [24.0, 25.0, 30.0, 50.0, 59.94, 60.0, 120.0];
 
@@ -59,6 +65,33 @@ impl SignalPresence {
     /// True when the HDCP / no-signal help screen should be offered.
     pub fn needs_help(self) -> bool {
         matches!(self, Self::NoFrames | Self::Black)
+    }
+}
+
+/// Delays the "no picture" help popup until the problem has lasted
+/// [`NO_PICTURE_GRACE_MS`]. The raw [`SignalPresence`] stays immediate; only
+/// the popup decision goes through this gate.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoPictureGate {
+    /// When `needs_help()` last became true, or `None` while the picture is fine.
+    problem_since: Option<Instant>,
+}
+
+impl NoPictureGate {
+    /// Feeds the latest presence. Switching between no frames and black keeps
+    /// the timer running, because the user still has no picture.
+    pub fn update(&mut self, presence: SignalPresence, now: Instant) {
+        if !presence.needs_help() {
+            self.problem_since = None;
+            return;
+        }
+        self.problem_since.get_or_insert(now);
+    }
+
+    /// True once the problem has lasted the full grace period as of `now`.
+    pub fn is_popup_due(&self, now: Instant) -> bool {
+        let grace = Duration::from_millis(NO_PICTURE_GRACE_MS);
+        self.problem_since.is_some_and(|since| now.saturating_duration_since(since) >= grace)
     }
 }
 
@@ -232,5 +265,49 @@ mod tests {
     fn odd_rates_round_instead_of_snapping() {
         assert!((snap_to_common_rate(40.123) - 40.12).abs() < 1e-9);
         assert!((snap_to_common_rate(59.91) - 59.94).abs() < 1e-9);
+    }
+
+    fn at(start: Instant, millis: u64) -> Instant {
+        start + Duration::from_millis(millis)
+    }
+
+    #[test]
+    fn popup_waits_for_the_grace_period() {
+        let start = Instant::now();
+        let mut gate = NoPictureGate::default();
+        gate.update(SignalPresence::NoFrames, start);
+        assert!(!gate.is_popup_due(start));
+        assert!(!gate.is_popup_due(at(start, NO_PICTURE_GRACE_MS - 1)));
+        assert!(gate.is_popup_due(at(start, NO_PICTURE_GRACE_MS)));
+    }
+
+    #[test]
+    fn recovery_resets_the_timer() {
+        let start = Instant::now();
+        let mut gate = NoPictureGate::default();
+        gate.update(SignalPresence::Black, start);
+        gate.update(SignalPresence::Live, at(start, 2000));
+        gate.update(SignalPresence::Black, at(start, 2500));
+        assert!(!gate.is_popup_due(at(start, 4000)));
+        assert!(gate.is_popup_due(at(start, 2500 + NO_PICTURE_GRACE_MS)));
+    }
+
+    #[test]
+    fn switching_between_no_frames_and_black_keeps_the_timer() {
+        let start = Instant::now();
+        let mut gate = NoPictureGate::default();
+        gate.update(SignalPresence::NoFrames, start);
+        gate.update(SignalPresence::Black, at(start, 2000));
+        assert!(gate.is_popup_due(at(start, NO_PICTURE_GRACE_MS)));
+    }
+
+    #[test]
+    fn live_and_not_capturing_never_show_the_popup() {
+        let start = Instant::now();
+        let mut gate = NoPictureGate::default();
+        gate.update(SignalPresence::Live, start);
+        assert!(!gate.is_popup_due(at(start, 10_000)));
+        gate.update(SignalPresence::NotCapturing, at(start, 10_000));
+        assert!(!gate.is_popup_due(at(start, 20_000)));
     }
 }

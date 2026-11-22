@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use audio_passthrough::PassthroughControl;
 use capture_core::{
-    CadenceTracker, CaptureDevice, FrameMailbox, ModeChoice, NegotiationOutcome, SignalPresence,
-    SignalReport, monotonic_micros,
+    CadenceTracker, CaptureDevice, FrameMailbox, ModeChoice, NegotiationOutcome, NoPictureGate,
+    SignalPresence, SignalReport, monotonic_micros,
 };
 use capture_macos::{AccessState, CaptureSinks, CapturedFrame, HotplugWatcher};
 use display_geometry::{AspectOverride, ScalingMode};
@@ -88,6 +88,8 @@ pub struct PlayerView {
     stats_log_interval: Option<Duration>,
     last_stats_log: Instant,
     last_logged_presence: Option<SignalPresence>,
+    /// Delays the no-picture popup; telemetry still sees the raw presence.
+    no_picture_gate: NoPictureGate,
     was_pointer_hidden: bool,
     smoke_test_deadline: Option<Instant>,
     _hotplug: Option<HotplugWatcher>,
@@ -154,6 +156,7 @@ impl PlayerView {
             stats_log_interval: telemetry::stats_log_interval_from_env(),
             last_stats_log: Instant::now(),
             last_logged_presence: None,
+            no_picture_gate: NoPictureGate::default(),
             was_pointer_hidden: false,
             smoke_test_deadline,
             _hotplug: Some(hotplug),
@@ -408,6 +411,7 @@ impl PlayerView {
             cx.quit();
             return;
         }
+        self.no_picture_gate.update(self.signal_report().presence, Instant::now());
         self.log_telemetry();
         cx.notify();
     }
@@ -705,7 +709,7 @@ impl PlayerView {
             let lines = [help_text::NO_DEVICE_TEXT.to_string()];
             return Some(overlays::centred_message("No capture device", &lines, None));
         }
-        if report.presence.needs_help() {
+        if report.presence.needs_help() && self.no_picture_gate.is_popup_due(Instant::now()) {
             let mut lines = vec![format!(
                 "Status: {}",
                 if report.presence == SignalPresence::Black { "black frames" } else { "no frames" }

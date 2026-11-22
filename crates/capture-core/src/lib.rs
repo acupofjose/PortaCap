@@ -24,6 +24,8 @@ pub use negotiation::{
     ModeChoice, NegotiationOutcome, NegotiationPreferences, SavedMode, choose_mode,
     compare_requested_and_active, looks_like_usb2_link,
 };
-pub use signal_info::{Confidence, SignalPresence, SignalReport, VendorTiming};
+pub use signal_info::{
+    Confidence, NO_PICTURE_GRACE_MS, NoPictureGate, SignalPresence, SignalReport, VendorTiming,
+};
 pub use usb_link::{UsbLocation, UsbSpeed};
 pub use video_mode::{FrameDuration, FrameRateRange, VideoMode};
