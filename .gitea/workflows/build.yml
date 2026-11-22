@@ -1,0 +1,111 @@
+# Gitea Actions: checks the portable crates on Linux, then builds, tests and
+# bundles the app on a self-hosted Apple Silicon Mac runner.
+#
+# Runner setup (once): install act_runner on an Apple Silicon Mac in host
+# mode and register it with the label `macos-arm64`, e.g.
+#   act_runner register --labels "macos-arm64:host"
+# The Mac needs Xcode Command Line Tools, Node.js (for actions/checkout) and
+# rustup. See README.md, "Continuous integration".
+
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  portable-crates:
+    name: Portable crates (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      # `default-members` in Cargo.toml limits these to the platform-free crates.
+      - name: Lint
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test
+
+  macos-app:
+    name: App (macOS, Apple Silicon)
+    runs-on: macos-arm64
+    needs: portable-crates
+    env:
+      # A host-mode runner keeps this between jobs, so GPUI is not rebuilt
+      # from scratch every time.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../portacap-target
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustc --version
+          xcrun --show-sdk-version
+
+      - name: Lint (whole workspace)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test (whole workspace)
+        run: cargo test --workspace
+
+      - name: Build release binary
+        run: cargo build --release -p portacap-app
+
+      - name: Bundle and sign (ad-hoc)
+        run: |
+          mkdir -p dist
+          packaging/macos/bundle.sh "$CARGO_TARGET_DIR/release/portacap" dist
+
+      - name: Smoke test with the fake device
+        # Opens a window, so it needs a logged-in GUI session on the runner.
+        # Set the repository variable PORTACAP_RUN_SMOKE=1 to enable it.
+        if: ${{ vars.PORTACAP_RUN_SMOKE == '1' }}
+        run: |
+          PORTACAP_FAKE=normal PORTACAP_SMOKE=5 \
+            dist/PortaCap.app/Contents/MacOS/portacap 2>&1 | tee dist/smoke.log
+          grep -q "arriving" dist/smoke.log
+
+      # Gitea supports upload-artifact v3 (v4 needs GitHub's newer artifact
+      # service, which Gitea does not implement in all versions).
+      - name: Upload app
+        uses: actions/upload-artifact@v3
+        with:
+          name: PortaCap-macos-arm64
+          path: dist/*.zip
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: akkuman/gitea-release-action@v1
+        with:
+          files: dist/*.zip

@@ -1,0 +1,15 @@
+[package]
+name = "audio-core"
+description = "Pure audio logic for passthrough: device quirks, drift control, resampling, gain and device matching."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Only internal, dependency-free crates, so this builds and tests offline.
+[dependencies]
+capture-core.workspace = true
+
+[lints]
+workspace = true

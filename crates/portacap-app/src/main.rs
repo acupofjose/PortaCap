@@ -1,0 +1,70 @@
+//! PortaCap: shows a game console on your Mac through a USB HDMI capture device.
+//!
+//! This file only starts things: logging, settings, key bindings and the
+//! window. The real work lives in `player_view.rs`.
+
+#[cfg(target_os = "macos")]
+mod actions;
+#[cfg(target_os = "macos")]
+mod capture_control;
+#[cfg(target_os = "macos")]
+mod frame_bridge;
+#[cfg(target_os = "macos")]
+mod help_text;
+#[cfg(target_os = "macos")]
+mod overlays;
+#[cfg(target_os = "macos")]
+mod player_view;
+mod settings;
+#[cfg(target_os = "macos")]
+mod video_view;
+
+#[cfg(target_os = "macos")]
+fn main() {
+    use gpui::{
+        App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px,
+        size,
+    };
+
+    init_logging();
+    let settings = settings::Settings::load();
+
+    Application::new().run(move |cx: &mut App| {
+        actions::register(cx);
+        let bounds = Bounds::centered(None, size(px(1280.0), px(720.0)), cx);
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(TitlebarOptions {
+                title: Some("PortaCap".into()),
+                ..TitlebarOptions::default()
+            }),
+            ..WindowOptions::default()
+        };
+        let opened = cx.open_window(options, |window, cx| {
+            cx.new(|cx| player_view::PlayerView::new(settings, window, cx))
+        });
+        if let Err(error) = opened {
+            tracing::error!(%error, "could not open the main window");
+            cx.quit();
+            return;
+        }
+        cx.activate(true);
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main() {
+    // The pure crates build and test everywhere; the app itself needs
+    // AVFoundation and GPUI's Metal renderer.
+    init_logging();
+    let _ = settings::Settings::default();
+    eprintln!("PortaCap runs on macOS only.");
+    std::process::exit(1);
+}
+
+/// Logs to stderr. Set `RUST_LOG=debug` for more detail.
+fn init_logging() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::fmt().with_env_filter(filter).with_target(false).init();
+}

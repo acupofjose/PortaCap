@@ -1,0 +1,6 @@
+/target
+/dist
+*.dSYM
+.DS_Store
+# Local Claude Code settings may hold personal paths or tokens.
+.claude/settings.local.json

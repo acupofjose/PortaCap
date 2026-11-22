@@ -1,0 +1,115 @@
+//! Draws the newest captured frame. A small leaf view on purpose: it is
+//! re-rendered for every frame, and notifying a leaf keeps GPUI from
+//! rebuilding the overlays 60 times a second.
+
+use std::sync::{Arc, Mutex};
+
+use capture_core::{CadenceTracker, FourCc, FrameMailbox, monotonic_micros};
+use capture_macos::CapturedFrame;
+use display_geometry::{AspectOverride, ScalingMode, Size, place_video};
+use gpui::{Context, IntoElement, ObjectFit, Render, Window, div, prelude::*, px, surface};
+
+use crate::frame_bridge::to_gpui_pixel_buffer;
+
+/// Shows frames from the capture mailbox, placed by the scaling mode.
+pub struct VideoView {
+    frames: FrameMailbox<CapturedFrame>,
+    cadence: Arc<Mutex<CadenceTracker>>,
+    /// The frame on screen. Kept until a newer one arrives, so GPUI can
+    /// redraw (resize, overlays) without waiting for the device.
+    current_frame: Option<CapturedFrame>,
+    has_warned_about_format: bool,
+    /// How the picture is fitted into the window.
+    pub scaling_mode: ScalingMode,
+    /// Forced picture shape, if any.
+    pub aspect_override: AspectOverride,
+}
+
+impl VideoView {
+    /// Creates the view over a shared mailbox and cadence tracker.
+    pub fn new(
+        frames: FrameMailbox<CapturedFrame>,
+        cadence: Arc<Mutex<CadenceTracker>>,
+        scaling_mode: ScalingMode,
+        aspect_override: AspectOverride,
+    ) -> Self {
+        Self {
+            frames,
+            cadence,
+            current_frame: None,
+            has_warned_about_format: false,
+            scaling_mode,
+            aspect_override,
+        }
+    }
+
+    /// Forgets the frame on screen, e.g. when switching devices.
+    pub fn clear(&mut self) {
+        self.current_frame = None;
+        // Drain anything still in the slot from the old source.
+        let _ = self.frames.take();
+    }
+
+    /// Takes the newest frame from the mailbox, if any, and records how long
+    /// it waited between arriving and being drawn.
+    fn pick_up_new_frame(&mut self) {
+        let Some(frame) = self.frames.take() else { return };
+        let waited_micros = monotonic_micros().saturating_sub(frame.sample.arrival_micros);
+        if let Ok(mut cadence) = self.cadence.lock() {
+            cadence.record_paint_latency(waited_micros);
+        }
+        self.current_frame = Some(frame);
+    }
+
+    /// GPUI 0.2.2 aborts the process if `surface()` gets anything but NV12
+    /// full range. The capture session always asks for it, but we check
+    /// rather than trust, and skip the frame instead of crashing.
+    fn is_drawable(&mut self, frame: &CapturedFrame) -> bool {
+        let format = frame.buffer.pixel_format();
+        if format == FourCc::NV12_FULL_RANGE {
+            return true;
+        }
+        if !self.has_warned_about_format {
+            tracing::error!(%format, "frame is not 420f; GPUI cannot draw it");
+            self.has_warned_about_format = true;
+        }
+        false
+    }
+}
+
+impl Render for VideoView {
+    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.pick_up_new_frame();
+        let container = div().size_full().relative().bg(gpui::black());
+        let Some(frame) = self.current_frame.clone() else { return container };
+        if !self.is_drawable(&frame) {
+            return container;
+        }
+
+        let viewport = window.viewport_size();
+        let video_size =
+            Size { width: frame.buffer.width() as f32, height: frame.buffer.height() as f32 };
+        let window_size =
+            Size { width: f32::from(viewport.width), height: f32::from(viewport.height) };
+        let placement = place_video(
+            video_size,
+            window_size,
+            window.scale_factor(),
+            self.scaling_mode,
+            self.aspect_override,
+        );
+        container.child(
+            div()
+                .absolute()
+                .left(px(placement.x))
+                .top(px(placement.y))
+                .w(px(placement.width))
+                .h(px(placement.height))
+                .child(
+                    surface(to_gpui_pixel_buffer(&frame.buffer))
+                        .size_full()
+                        .object_fit(ObjectFit::Fill),
+                ),
+        )
+    }
+}

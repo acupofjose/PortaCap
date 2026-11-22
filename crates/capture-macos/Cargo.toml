@@ -1,0 +1,26 @@
+[package]
+name = "capture-macos"
+description = "AVFoundation capture for PortaCap: device discovery, hot-plug, format query, capture sessions and the synthetic test source."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+capture-core.workspace = true
+fake-capture.workspace = true
+tracing.workspace = true
+
+# Everything Apple-specific only exists on macOS. On other systems this crate
+# compiles to nothing, which keeps `cargo check --workspace` usable anywhere.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+block2.workspace = true
+dispatch2.workspace = true
+objc2-foundation = { workspace = true, features = ["block2"] }
+objc2-av-foundation = { workspace = true, features = ["block2", "dispatch2", "objc2-core-media"] }
+objc2-core-media.workspace = true
+
+[lints]
+workspace = true

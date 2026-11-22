@@ -1,0 +1,152 @@
+//! User settings, saved as JSON in `~/Library/Application Support/PortaCap/`.
+//!
+//! Every field has a default, so an old or partly broken file still loads.
+//! A file that does not parse at all is ignored (and logged), never fatal.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use capture_core::{NegotiationPreferences, SavedMode};
+use serde::{Deserialize, Serialize};
+
+/// Everything PortaCap remembers between launches.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    /// Unique id of the device used last time.
+    pub last_device_id: Option<String>,
+    /// Mode picked by hand, per device model id.
+    pub saved_modes: HashMap<String, SavedModeSetting>,
+    /// Audio input picked by hand, per video device name.
+    pub audio_pairings: HashMap<String, String>,
+    /// Output volume, 0–1.
+    pub volume: f32,
+    /// Whether audio starts muted.
+    pub is_muted: bool,
+    /// Extra audio delay in milliseconds (negative = less buffering).
+    pub av_offset_ms: i32,
+    /// Scaling mode label (see `display_geometry::ScalingMode::label`).
+    pub scaling_mode: String,
+    /// Aspect override label.
+    pub aspect_override: String,
+    /// Whether MJPEG modes may be chosen automatically.
+    pub allow_compressed_modes: bool,
+    /// Highest frame rate worth capturing. 120 suits ProMotion MacBook Pros.
+    pub display_refresh_hz: f64,
+    /// Whether the stats overlay is visible.
+    pub show_stats: bool,
+}
+
+/// A hand-picked mode, stored by value (see `capture_core::SavedMode`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SavedModeSetting {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Four-character pixel format.
+    pub pixel_format: String,
+    /// Frame rate.
+    pub fps: f64,
+}
+
+impl From<&SavedModeSetting> for SavedMode {
+    fn from(setting: &SavedModeSetting) -> Self {
+        SavedMode {
+            width: setting.width,
+            height: setting.height,
+            pixel_format: setting.pixel_format.clone(),
+            fps: setting.fps,
+        }
+    }
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            last_device_id: None,
+            saved_modes: HashMap::new(),
+            audio_pairings: HashMap::new(),
+            volume: 0.8,
+            is_muted: false,
+            av_offset_ms: 0,
+            scaling_mode: "fit".into(),
+            aspect_override: "source".into(),
+            allow_compressed_modes: true,
+            display_refresh_hz: 120.0,
+            show_stats: false,
+        }
+    }
+}
+
+impl Settings {
+    /// Loads settings, falling back to defaults on any problem.
+    pub fn load() -> Self {
+        let Some(path) = settings_path() else { return Self::default() };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
+                tracing::warn!(%error, path = %path.display(), "ignoring unreadable settings");
+                Self::default()
+            }),
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// Saves settings. Failures are logged; losing a preference is not
+    /// worth interrupting a game for.
+    pub fn save(&self) {
+        let Some(path) = settings_path() else { return };
+        let result = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
+            let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+            std::fs::write(&path, text)
+        });
+        if let Err(error) = result {
+            tracing::warn!(%error, path = %path.display(), "could not save settings");
+        }
+    }
+
+    /// Negotiation preferences for the device with `model_id`.
+    pub fn negotiation_preferences(&self, model_id: &str) -> NegotiationPreferences {
+        NegotiationPreferences {
+            preferred_resolution: Some((1920, 1080)),
+            display_refresh_hz: self.display_refresh_hz,
+            allow_compressed: self.allow_compressed_modes,
+            saved_mode: self.saved_modes.get(model_id).map(SavedMode::from),
+        }
+    }
+}
+
+fn settings_path() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    Some(
+        PathBuf::from(home)
+            .join("Library")
+            .join("Application Support")
+            .join("PortaCap")
+            .join("settings.json"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_file_fills_in_defaults() {
+        let loaded: Settings = serde_json::from_str(r#"{ "volume": 0.3 }"#).expect("valid json");
+        assert!((loaded.volume - 0.3).abs() < f32::EPSILON);
+        assert_eq!(loaded.scaling_mode, "fit");
+    }
+
+    #[test]
+    fn round_trips_through_json() {
+        let mut settings = Settings::default();
+        settings.saved_modes.insert(
+            "UVC Camera VendorID_21325 ProductID_8496".into(),
+            SavedModeSetting { width: 1280, height: 720, pixel_format: "yuvs".into(), fps: 60.0 },
+        );
+        let text = serde_json::to_string(&settings).expect("serialises");
+        let loaded: Settings = serde_json::from_str(&text).expect("parses");
+        assert_eq!(loaded, settings);
+    }
+}

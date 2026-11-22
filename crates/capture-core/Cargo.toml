@@ -1,0 +1,15 @@
+[package]
+name = "capture-core"
+description = "Platform-free capture types: devices, video modes, format negotiation, frame mailbox and signal inference."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Deliberately no dependencies: this crate must build and test on any machine,
+# including Linux CI runners and machines without network access.
+[dependencies]
+
+[lints]
+workspace = true

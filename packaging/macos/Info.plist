@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>PortaCap</string>
+    <key>CFBundleDisplayName</key>
+    <string>PortaCap</string>
+    <!-- Keep this stable: macOS stores camera/microphone grants per bundle id. -->
+    <key>CFBundleIdentifier</key>
+    <string>dev.portacap.PortaCap</string>
+    <key>CFBundleExecutable</key>
+    <string>portacap</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>__VERSION__</string>
+    <key>CFBundleVersion</key>
+    <string>__BUILD__</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.games</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <!-- Without these strings macOS kills the app the moment it opens the device. -->
+    <key>NSCameraUsageDescription</key>
+    <string>PortaCap shows the picture from your USB HDMI capture device. macOS treats capture devices as cameras.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>PortaCap plays the sound from your USB HDMI capture device. macOS treats its audio as a microphone.</string>
+</dict>
+</plist>

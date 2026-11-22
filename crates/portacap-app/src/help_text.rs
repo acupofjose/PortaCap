@@ -1,0 +1,35 @@
+//! Help screens shown when there is no picture.
+
+/// Shown when frames are black or missing.
+pub const NO_PICTURE_TITLE: &str = "No picture from the console";
+
+/// Steps for the black-screen / no-signal case. HDCP blocks capture of
+/// protected HDMI; consoles differ in how to turn it off.
+pub const NO_PICTURE_STEPS: &[&str] = &[
+    "Check the console is on and set to output 1080p (Video Output / TV Resolution).",
+    "PS5: Settings > System > HDMI > turn off \"Enable HDCP\". Change it with the PS5 on a TV.",
+    "PS4: Settings > System > turn off \"Enable HDCP\".",
+    "Switch / Switch 2: HDCP is off for games. Use the dock's HDMI. Leave video apps, or restart.",
+    "Xbox: HDCP turns off for games by itself. Leave streaming apps if the screen stays black.",
+    "Plug the capture stick straight into a USB-C/Thunderbolt port, not a hub.",
+];
+
+/// Shown when the device looks like it sits on a USB 2 link.
+pub const USB2_WARNING: &str = "This device seems to be on a USB 2 link: raw 1080p60 does not fit, \
+     so it is using MJPEG. Use a USB 3 port and cable for the best picture and latency.";
+
+/// Shown when camera permission is missing.
+pub const CAMERA_PERMISSION_TITLE: &str = "PortaCap needs camera access";
+
+/// Why, in plain words.
+pub const CAMERA_PERMISSION_BODY: &str = "macOS treats capture cards as cameras and their audio as a \
+     microphone. Allow PortaCap under System Settings > Privacy & Security > Camera and Microphone, \
+     then reopen PortaCap.";
+
+/// Deep link to the Camera privacy pane.
+pub const CAMERA_SETTINGS_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera";
+
+/// Shown when nothing is plugged in.
+pub const NO_DEVICE_TEXT: &str =
+    "Plug in a USB HDMI capture device. It appears here as soon as macOS sees it.";

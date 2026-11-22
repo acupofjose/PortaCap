@@ -1,0 +1,13 @@
+[package]
+name = "display-geometry"
+description = "Pure geometry for placing the video in the window: fit, fill, stretch, integer and 1:1 scaling."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

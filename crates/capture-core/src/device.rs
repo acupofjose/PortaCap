@@ -1,0 +1,89 @@
+//! Capture devices as the rest of the app sees them.
+
+/// USB vendor and product id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct UsbIds {
+    /// USB vendor id, e.g. `0x534d` for MacroSilicon.
+    pub vendor_id: u16,
+    /// USB product id, e.g. `0x2109`.
+    pub product_id: u16,
+}
+
+impl UsbIds {
+    /// MacroSilicon, maker of the MS2109 / MS2130 chips in most cheap sticks.
+    pub const MACROSILICON_VENDOR_ID: u16 = 0x534d;
+
+    /// Reads ids from an AVFoundation `modelID`.
+    ///
+    /// For UVC devices macOS builds the model id as
+    /// `"UVC Camera VendorID_13651 ProductID_8457"` (decimal numbers).
+    /// Returns `None` for any other shape.
+    pub fn from_model_id(model_id: &str) -> Option<Self> {
+        let vendor_id = number_after(model_id, "VendorID_")?;
+        let product_id = number_after(model_id, "ProductID_")?;
+        Some(Self { vendor_id, product_id })
+    }
+
+    /// True for MacroSilicon chips.
+    pub fn is_macrosilicon(self) -> bool {
+        self.vendor_id == Self::MACROSILICON_VENDOR_ID
+    }
+}
+
+impl std::fmt::Display for UsbIds {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{:04x}:{:04x}", self.vendor_id, self.product_id)
+    }
+}
+
+fn number_after(text: &str, marker: &str) -> Option<u16> {
+    let start = text.find(marker)? + marker.len();
+    let digits: String = text[start..].chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
+/// One connected video capture device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureDevice {
+    /// AVFoundation `uniqueID`. Stable while plugged into the same port.
+    pub unique_id: String,
+    /// AVFoundation `modelID`. Same for every unit of the same model.
+    pub model_id: String,
+    /// Name shown to the user, e.g. "USB3 Video".
+    pub name: String,
+    /// Manufacturer string, often empty for cheap sticks.
+    pub manufacturer: String,
+    /// USB ids, when they can be read from the model id.
+    pub usb_ids: Option<UsbIds>,
+}
+
+impl CaptureDevice {
+    /// A label for menus: name plus USB ids when known.
+    pub fn menu_label(&self) -> String {
+        match self.usb_ids {
+            Some(ids) => format!("{} ({ids})", self.name),
+            None => self.name.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_uvc_model_id() {
+        let ids =
+            UsbIds::from_model_id("UVC Camera VendorID_21325 ProductID_8457").expect("ids present");
+        assert_eq!(ids.vendor_id, 0x534d);
+        assert_eq!(ids.product_id, 0x2109);
+        assert!(ids.is_macrosilicon());
+        assert_eq!(ids.to_string(), "534d:2109");
+    }
+
+    #[test]
+    fn other_model_ids_have_no_ids() {
+        assert_eq!(UsbIds::from_model_id("iPhone15,3"), None);
+        assert_eq!(UsbIds::from_model_id("VendorID_ ProductID_"), None);
+    }
+}

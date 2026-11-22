@@ -1,0 +1,774 @@
+//! The main window: owns the capture and audio state, reacts to keys and
+//! hot-plug events, and draws the overlays on top of the video view.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use audio_passthrough::PassthroughControl;
+use capture_core::{
+    CadenceTracker, CaptureDevice, FrameMailbox, ModeChoice, NegotiationOutcome, SignalPresence,
+    SignalReport, monotonic_micros,
+};
+use capture_macos::{AccessState, CaptureSinks, CapturedFrame, HotplugWatcher};
+use display_geometry::{AspectOverride, ScalingMode};
+use fake_capture::Scenario;
+use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedSender, unbounded};
+use gpui::{
+    AnyElement, ClickEvent, Context, Entity, FocusHandle, IntoElement, Render, Window, div,
+    prelude::*,
+};
+
+use crate::actions::{self, PLAYER_CONTEXT};
+use crate::capture_control::{self, ActiveCapture, AudioState, StartPlan};
+use crate::help_text;
+use crate::overlays;
+use crate::settings::{SavedModeSetting, Settings};
+use crate::video_view::VideoView;
+
+/// How often overlays and the "no picture" check refresh.
+const OVERLAY_REFRESH: Duration = Duration::from_millis(250);
+/// How long a status toast stays up.
+const STATUS_DURATION: Duration = Duration::from_secs(2);
+/// Volume change per key press.
+const VOLUME_STEP: f32 = 0.05;
+/// A/V offset change per key press, and its limits.
+const AV_OFFSET_STEP_MS: i32 = 5;
+const AV_OFFSET_RANGE_MS: std::ops::RangeInclusive<i32> = -10..=200;
+
+/// Things that happen off the UI thread and need the view's attention.
+enum BackgroundEvent {
+    /// A capture device was plugged in or out.
+    DevicesChanged,
+    /// The user answered the camera/microphone prompt.
+    PermissionsAnswered,
+}
+
+/// The root view.
+pub struct PlayerView {
+    settings: Settings,
+    focus_handle: FocusHandle,
+    video_view: Entity<VideoView>,
+    frames: FrameMailbox<CapturedFrame>,
+    cadence: Arc<Mutex<CadenceTracker>>,
+    wake_video: UnboundedSender<()>,
+    background_events: UnboundedSender<BackgroundEvent>,
+    audio_control: PassthroughControl,
+    fake_scenario: Option<Scenario>,
+    camera_access: AccessState,
+    devices: Vec<CaptureDevice>,
+    active: Option<ActiveCapture>,
+    is_starting: bool,
+    start_error: Option<String>,
+    /// Mailbox drop count when the current session started.
+    dropped_frames_baseline: u64,
+    status: Option<(String, Instant)>,
+    show_stats: bool,
+    show_info: bool,
+    smoke_test_deadline: Option<Instant>,
+    _hotplug: Option<HotplugWatcher>,
+}
+
+impl PlayerView {
+    /// Builds the view, starts the background loops and asks for permission.
+    pub fn new(settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let frames = FrameMailbox::new();
+        let cadence = Arc::new(Mutex::new(CadenceTracker::new()));
+        let video_view = cx.new(|_| {
+            VideoView::new(
+                frames.clone(),
+                Arc::clone(&cadence),
+                ScalingMode::from_label(&settings.scaling_mode).unwrap_or_default(),
+                AspectOverride::from_label(&settings.aspect_override).unwrap_or_default(),
+            )
+        });
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window);
+
+        let wake_video = spawn_video_waker(&video_view, cx);
+        let background_events = spawn_event_loop(cx);
+        spawn_overlay_ticker(cx);
+
+        let fake_scenario =
+            std::env::var("PORTACAP_FAKE").ok().map(|value| Scenario::from_setting(&value));
+        let smoke_test_deadline = std::env::var("PORTACAP_SMOKE")
+            .ok()
+            .and_then(|seconds| seconds.parse::<u64>().ok())
+            .map(|seconds| Instant::now() + Duration::from_secs(seconds));
+        let audio_control =
+            PassthroughControl::new(settings.volume, settings.is_muted, settings.av_offset_ms);
+
+        let hotplug_sender = background_events.clone();
+        let hotplug = HotplugWatcher::start(move || {
+            let _ = hotplug_sender.unbounded_send(BackgroundEvent::DevicesChanged);
+        });
+
+        let mut view = Self {
+            show_stats: settings.show_stats,
+            settings,
+            focus_handle,
+            video_view,
+            frames,
+            cadence,
+            wake_video,
+            background_events,
+            audio_control,
+            fake_scenario,
+            camera_access: AccessState::NotDetermined,
+            devices: Vec::new(),
+            active: None,
+            is_starting: false,
+            start_error: None,
+            dropped_frames_baseline: 0,
+            status: None,
+            show_info: false,
+            smoke_test_deadline,
+            _hotplug: Some(hotplug),
+        };
+        view.check_permissions(cx);
+        view
+    }
+
+    // ----- permissions and devices -------------------------------------
+
+    fn check_permissions(&mut self, cx: &mut Context<Self>) {
+        if self.fake_scenario.is_some() {
+            // The fake device needs no camera; skip the prompt for demos and CI.
+            self.camera_access = AccessState::Granted;
+            self.refresh_devices(cx);
+            return;
+        }
+        self.camera_access = capture_macos::camera_access();
+        match self.camera_access {
+            AccessState::Granted => self.refresh_devices(cx),
+            AccessState::NotDetermined => {
+                let events = self.background_events.clone();
+                capture_macos::request_camera_and_microphone(move |_, _| {
+                    let _ = events.unbounded_send(BackgroundEvent::PermissionsAnswered);
+                });
+            }
+            AccessState::Denied | AccessState::Restricted => cx.notify(),
+        }
+    }
+
+    fn handle_background_event(&mut self, event: BackgroundEvent, cx: &mut Context<Self>) {
+        match event {
+            BackgroundEvent::DevicesChanged => self.refresh_devices(cx),
+            BackgroundEvent::PermissionsAnswered => self.check_permissions(cx),
+        }
+    }
+
+    /// Re-lists devices in the background, then reacts to what changed.
+    fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+        let fake_scenario = self.fake_scenario;
+        let listing = cx
+            .background_executor()
+            .spawn(async move { capture_control::list_devices(fake_scenario) });
+        cx.spawn(async move |this, cx| {
+            let devices = listing.await;
+            let _ = this.update(cx, |this, cx| this.apply_device_list(devices, cx));
+        })
+        .detach();
+    }
+
+    fn apply_device_list(&mut self, devices: Vec<CaptureDevice>, cx: &mut Context<Self>) {
+        self.devices = devices;
+        let active_is_gone = self.active.as_ref().is_some_and(|active| {
+            !self.devices.iter().any(|device| device.unique_id == active.device.unique_id)
+        });
+        if active_is_gone {
+            self.stop_active(cx);
+            self.show_status("Capture device disconnected");
+        }
+        if self.active.is_none() && !self.is_starting {
+            let preferred = self.settings.last_device_id.as_ref().and_then(|last_id| {
+                self.devices.iter().find(|device| &device.unique_id == last_id)
+            });
+            if let Some(device) = preferred.or_else(|| self.devices.first()).cloned() {
+                self.start_device(device, None, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    // ----- starting and stopping ----------------------------------------
+
+    /// Starts `device`, stopping whatever runs now. All blocking work runs
+    /// in the background; the old session is torn down there first so two
+    /// sessions never fight over one device.
+    fn start_device(
+        &mut self,
+        device: CaptureDevice,
+        mode_override: Option<ModeChoice>,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = self.active.take();
+        self.is_starting = true;
+        self.start_error = None;
+        self.reset_frame_state(cx);
+
+        let plan = StartPlan {
+            preferences: self.settings.negotiation_preferences(&device.model_id),
+            remembered_audio_input: self.settings.audio_pairings.get(&device.name).cloned(),
+            device,
+            mode_override,
+            fake_scenario: self.fake_scenario,
+            sinks: self.capture_sinks(),
+            audio_control: self.audio_control.clone(),
+        };
+        let starting = cx.background_executor().spawn(async move {
+            drop(previous);
+            capture_control::start_device(plan)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = starting.await;
+            let _ = this.update(cx, |this, cx| this.finish_start(result, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn finish_start(&mut self, result: Result<ActiveCapture, String>, cx: &mut Context<Self>) {
+        self.is_starting = false;
+        match result {
+            Ok(active) => {
+                if let NegotiationOutcome::Substituted { actual, .. } = &active.report.outcome {
+                    self.show_status(&format!("Device chose a different mode: {actual}"));
+                }
+                self.settings.last_device_id = Some(active.device.unique_id.clone());
+                self.settings.save();
+                self.active = Some(active);
+            }
+            Err(message) => {
+                tracing::warn!(%message, "could not start capture");
+                self.start_error = Some(message);
+            }
+        }
+        cx.notify();
+    }
+
+    /// Stops capture and audio in the background (stopping blocks).
+    fn stop_active(&mut self, cx: &mut Context<Self>) {
+        if let Some(active) = self.active.take() {
+            cx.background_executor().spawn(async move { drop(active) }).detach();
+        }
+        self.reset_frame_state(cx);
+    }
+
+    fn restart_active(&mut self, mode_override: Option<ModeChoice>, cx: &mut Context<Self>) {
+        if let Some(device) = self.active.as_ref().map(|active| active.device.clone()) {
+            self.start_device(device, mode_override, cx);
+        }
+    }
+
+    fn reset_frame_state(&mut self, cx: &mut Context<Self>) {
+        if let Ok(mut cadence) = self.cadence.lock() {
+            cadence.reset();
+        }
+        self.dropped_frames_baseline = self.frames.replaced_count();
+        self.video_view.update(cx, |video, cx| {
+            video.clear();
+            cx.notify();
+        });
+    }
+
+    fn capture_sinks(&self) -> CaptureSinks {
+        let wake_video = self.wake_video.clone();
+        CaptureSinks {
+            frames: self.frames.clone(),
+            cadence: Arc::clone(&self.cadence),
+            wake_ui: Arc::new(move || {
+                let _ = wake_video.unbounded_send(());
+            }),
+        }
+    }
+
+    /// Restarts only the audio, with `input_name` (or automatic matching).
+    fn restart_audio(&mut self, input_name: Option<String>, cx: &mut Context<Self>) {
+        let Some(active) = self.active.as_mut() else { return };
+        let old_audio = std::mem::take(&mut active.audio);
+        let device = active.device.clone();
+        let is_fake = self.fake_scenario.is_some();
+        let control = self.audio_control.clone();
+        let starting = cx.background_executor().spawn(async move {
+            drop(old_audio);
+            capture_control::start_audio(&device, is_fake, input_name.as_deref(), control)
+        });
+        cx.spawn(async move |this, cx| {
+            let audio = starting.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(active) = this.active.as_mut() {
+                    active.audio = audio;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ----- small helpers ------------------------------------------------
+
+    fn show_status(&mut self, text: &str) {
+        self.status = Some((text.to_string(), Instant::now()));
+    }
+
+    fn save_view_settings(&mut self, cx: &mut Context<Self>) {
+        let video = self.video_view.read(cx);
+        self.settings.scaling_mode = video.scaling_mode.label().to_string();
+        self.settings.aspect_override = video.aspect_override.label().to_string();
+        self.settings.volume = self.audio_control.volume();
+        self.settings.is_muted = self.audio_control.is_muted();
+        self.settings.av_offset_ms = self.audio_control.av_offset_ms();
+        self.settings.show_stats = self.show_stats;
+        self.settings.save();
+    }
+
+    fn signal_report(&self) -> SignalReport {
+        let snapshot = self
+            .cadence
+            .lock()
+            .map(|cadence| cadence.snapshot(monotonic_micros()))
+            .unwrap_or_default();
+        let active_mode = self.active.as_ref().map(|active| &active.report.active_mode);
+        let usb_ids = self.active.as_ref().and_then(|active| active.device.usb_ids);
+        SignalReport::infer(
+            &snapshot,
+            active_mode,
+            signal_probe::read_input_timing(usb_ids),
+            self.active.is_some(),
+        )
+    }
+
+    /// Checked by the overlay ticker. `PORTACAP_SMOKE=<seconds>` logs the
+    /// stats and quits, so a build can be checked from a script.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.status.as_ref().is_some_and(|(_, shown)| shown.elapsed() > STATUS_DURATION) {
+            self.status = None;
+        }
+        if self.smoke_test_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            for line in self.stats_lines() {
+                tracing::info!(target: "smoke", "{line}");
+            }
+            cx.quit();
+            return;
+        }
+        cx.notify();
+    }
+}
+
+// ----- actions ------------------------------------------------------------
+
+impl PlayerView {
+    #[allow(clippy::unused_self, reason = "GPUI action listeners are methods by convention")]
+    fn toggle_full_screen(
+        &mut self,
+        _: &actions::ToggleFullScreen,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        window.toggle_fullscreen();
+    }
+
+    #[allow(clippy::unused_self, reason = "GPUI action listeners are methods by convention")]
+    fn exit_full_screen(
+        &mut self,
+        _: &actions::ExitFullScreen,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        if window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+    }
+
+    fn toggle_stats(&mut self, _: &actions::ToggleStats, _: &mut Window, cx: &mut Context<Self>) {
+        self.show_stats = !self.show_stats;
+        self.save_view_settings(cx);
+        cx.notify();
+    }
+
+    fn toggle_info(&mut self, _: &actions::ToggleInfo, _: &mut Window, cx: &mut Context<Self>) {
+        self.show_info = !self.show_info;
+        cx.notify();
+    }
+
+    fn next_scaling_mode(
+        &mut self,
+        _: &actions::NextScalingMode,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mode = self.video_view.update(cx, |video, cx| {
+            video.scaling_mode = video.scaling_mode.next();
+            cx.notify();
+            video.scaling_mode
+        });
+        self.show_status(&format!("Scaling: {}", mode.label()));
+        self.save_view_settings(cx);
+    }
+
+    fn next_aspect(&mut self, _: &actions::NextAspect, _: &mut Window, cx: &mut Context<Self>) {
+        let aspect = self.video_view.update(cx, |video, cx| {
+            video.aspect_override = video.aspect_override.next();
+            cx.notify();
+            video.aspect_override
+        });
+        self.show_status(&format!("Aspect: {}", aspect.label()));
+        self.save_view_settings(cx);
+    }
+
+    fn next_device(&mut self, _: &actions::NextDevice, _: &mut Window, cx: &mut Context<Self>) {
+        if self.devices.is_empty() || self.is_starting {
+            return;
+        }
+        let current_index = self.active.as_ref().and_then(|active| {
+            self.devices.iter().position(|device| device.unique_id == active.device.unique_id)
+        });
+        let next_index = current_index.map_or(0, |index| (index + 1) % self.devices.len());
+        let device = self.devices[next_index].clone();
+        self.show_status(&format!("Switching to {}", device.name));
+        self.start_device(device, None, cx);
+    }
+
+    /// Steps to the next advertised mode and remembers it for this model.
+    fn next_video_mode(
+        &mut self,
+        _: &actions::NextVideoMode,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = self.active.as_ref() else { return };
+        if self.is_starting || active.modes.is_empty() {
+            return;
+        }
+        let next_index = (active.choice.mode.index + 1) % active.modes.len();
+        let mode = active.modes[next_index].clone();
+        // Use the fastest rate of that mode; the user can tell from the HUD.
+        let Some(frame_rate) =
+            mode.frame_rate_ranges.iter().copied().max_by(|a, b| a.max_fps.total_cmp(&b.max_fps))
+        else {
+            return;
+        };
+        let choice = ModeChoice { mode, frame_rate };
+        self.settings.saved_modes.insert(
+            active.device.model_id.clone(),
+            SavedModeSetting {
+                width: choice.mode.width,
+                height: choice.mode.height,
+                pixel_format: choice.mode.pixel_format.as_text(),
+                fps: choice.requested_fps(),
+            },
+        );
+        self.settings.save();
+        self.show_status(&format!("Mode: {}", choice.mode));
+        self.restart_active(Some(choice), cx);
+    }
+
+    fn automatic_video_mode(
+        &mut self,
+        _: &actions::AutomaticVideoMode,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(model_id) = self.active.as_ref().map(|active| active.device.model_id.clone())
+        else {
+            return;
+        };
+        self.settings.saved_modes.remove(&model_id);
+        self.settings.save();
+        self.show_status("Mode: automatic");
+        self.restart_active(None, cx);
+    }
+
+    fn toggle_mute(&mut self, _: &actions::ToggleMute, _: &mut Window, cx: &mut Context<Self>) {
+        let is_muted = !self.audio_control.is_muted();
+        self.audio_control.set_muted(is_muted);
+        self.show_status(if is_muted { "Muted" } else { "Sound on" });
+        self.save_view_settings(cx);
+    }
+
+    fn volume_up(&mut self, _: &actions::VolumeUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.change_volume(VOLUME_STEP, cx);
+    }
+
+    fn volume_down(&mut self, _: &actions::VolumeDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.change_volume(-VOLUME_STEP, cx);
+    }
+
+    fn change_volume(&mut self, step: f32, cx: &mut Context<Self>) {
+        let volume = (self.audio_control.volume() + step).clamp(0.0, 1.0);
+        self.audio_control.set_volume(volume);
+        self.audio_control.set_muted(false);
+        self.show_status(&format!("Volume {:.0} %", volume * 100.0));
+        self.save_view_settings(cx);
+    }
+
+    fn audio_later(&mut self, _: &actions::AudioLater, _: &mut Window, cx: &mut Context<Self>) {
+        self.change_av_offset(AV_OFFSET_STEP_MS, cx);
+    }
+
+    fn audio_earlier(&mut self, _: &actions::AudioEarlier, _: &mut Window, cx: &mut Context<Self>) {
+        self.change_av_offset(-AV_OFFSET_STEP_MS, cx);
+    }
+
+    fn change_av_offset(&mut self, step_ms: i32, cx: &mut Context<Self>) {
+        let offset = (self.audio_control.av_offset_ms() + step_ms)
+            .clamp(*AV_OFFSET_RANGE_MS.start(), *AV_OFFSET_RANGE_MS.end());
+        self.audio_control.set_av_offset_ms(offset);
+        self.show_status(&format!("Audio offset {offset:+} ms"));
+        self.save_view_settings(cx);
+    }
+
+    /// Steps to the next audio input and remembers the pairing.
+    fn next_audio_input(
+        &mut self,
+        _: &actions::NextAudioInput,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.fake_scenario.is_some() {
+            return;
+        }
+        let Some(active) = self.active.as_ref() else { return };
+        let Some(next_name) = capture_control::next_audio_input(active.audio.input_name.as_deref())
+        else {
+            self.show_status("No audio inputs found");
+            return;
+        };
+        self.settings.audio_pairings.insert(active.device.name.clone(), next_name.clone());
+        self.settings.save();
+        self.show_status(&format!("Audio input: {next_name}"));
+        self.restart_audio(Some(next_name), cx);
+    }
+}
+
+// ----- drawing --------------------------------------------------------------
+
+impl PlayerView {
+    fn stats_lines(&self) -> Vec<String> {
+        let snapshot = self
+            .cadence
+            .lock()
+            .map(|cadence| cadence.snapshot(monotonic_micros()))
+            .unwrap_or_default();
+        let mut lines = Vec::new();
+        if let Some(active) = &self.active {
+            lines.push(format!(
+                "{} @ {:.2} fps",
+                active.report.active_mode, active.report.active_fps
+            ));
+        }
+        lines.push(format!(
+            "arriving {:.1} fps · game {:.1} fps · jitter {:.2} ms",
+            snapshot.arrival_fps, snapshot.content_fps, snapshot.jitter_ms
+        ));
+        lines.push(format!(
+            "arrival→draw p95 {} · skipped {}",
+            snapshot.latency_p95_ms.map_or_else(|| "–".to_string(), |ms| format!("{ms:.1} ms")),
+            self.frames.replaced_count().saturating_sub(self.dropped_frames_baseline)
+        ));
+        let audio = self.audio_control.stats();
+        lines.push(format!(
+            "audio {} · buffer {:.1} ms · underruns {} · volume {:.0} %{} · offset {:+} ms",
+            if audio.is_running { "on" } else { "off" },
+            audio.buffered_ms,
+            audio.underrun_count,
+            self.audio_control.volume() * 100.0,
+            if self.audio_control.is_muted() { " (muted)" } else { "" },
+            self.audio_control.av_offset_ms()
+        ));
+        lines
+    }
+
+    fn info_sections(&self, report: &SignalReport) -> Vec<(String, Vec<String>)> {
+        let mut sections = Vec::new();
+        let Some(active) = &self.active else {
+            sections.push(("Shortcuts".to_string(), shortcut_lines()));
+            return sections;
+        };
+        let device = &active.device;
+        let mut device_lines = vec![device.menu_label()];
+        if !device.manufacturer.is_empty() {
+            device_lines.push(format!("made by {}", device.manufacturer));
+        }
+        if let NegotiationOutcome::Substituted { requested, actual } = &active.report.outcome {
+            device_lines.push(format!("asked for {requested}, got {actual}"));
+        }
+        if active.looks_like_usb2 {
+            device_lines.push(help_text::USB2_WARNING.to_string());
+        }
+        sections.push(("Device".to_string(), device_lines));
+
+        let mode_lines = active
+            .modes
+            .iter()
+            .map(|mode| {
+                let marker =
+                    if mode.index == active.report.active_mode.index { "▶" } else { " " };
+                format!("{marker} {mode}")
+            })
+            .collect();
+        sections.push(("Video modes the device offers".to_string(), mode_lines));
+
+        let mut signal_lines = report.describe();
+        signal_lines.push(signal_probe::supported_probe(device.usb_ids).explanation());
+        sections.push(("HDMI signal".to_string(), signal_lines));
+
+        sections.push(("Audio".to_string(), audio_lines(&active.audio)));
+        sections.push(("Shortcuts".to_string(), shortcut_lines()));
+        sections
+    }
+
+    /// The big centred message, if one is needed right now.
+    fn centred_message(&self, report: &SignalReport, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if matches!(self.camera_access, AccessState::Denied | AccessState::Restricted) {
+            let button = div()
+                .id("open-privacy-settings")
+                .mt_2()
+                .px_3()
+                .py_1()
+                .rounded_md()
+                .bg(gpui::rgb(0x2f_6f_eb))
+                .cursor_pointer()
+                .child("Open Privacy Settings")
+                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                    cx.open_url(help_text::CAMERA_SETTINGS_URL);
+                }))
+                .into_any_element();
+            return Some(overlays::centred_message(
+                help_text::CAMERA_PERMISSION_TITLE,
+                &[help_text::CAMERA_PERMISSION_BODY.to_string()],
+                Some(button),
+            ));
+        }
+        if self.is_starting {
+            return Some(overlays::centred_message("Starting capture…", &[], None));
+        }
+        if let Some(error) = &self.start_error {
+            return Some(overlays::centred_message(
+                "Could not start capture",
+                &[error.clone()],
+                None,
+            ));
+        }
+        if self.active.is_none() {
+            let lines = [help_text::NO_DEVICE_TEXT.to_string()];
+            return Some(overlays::centred_message("No capture device", &lines, None));
+        }
+        if report.presence.needs_help() {
+            let mut lines = vec![format!(
+                "Status: {}",
+                if report.presence == SignalPresence::Black { "black frames" } else { "no frames" }
+            )];
+            lines.extend(help_text::NO_PICTURE_STEPS.iter().map(|step| (*step).to_string()));
+            return Some(overlays::centred_message(help_text::NO_PICTURE_TITLE, &lines, None));
+        }
+        None
+    }
+}
+
+impl Render for PlayerView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let report = self.signal_report();
+        let stats = self.show_stats.then(|| overlays::stats_panel(self.stats_lines()));
+        let info = self.show_info.then(|| overlays::info_panel(self.info_sections(&report)));
+        let message = self.centred_message(&report, cx);
+        let status = self.status.as_ref().map(|(text, _)| overlays::status_toast(text));
+
+        div()
+            .key_context(PLAYER_CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(Self::toggle_full_screen))
+            .on_action(cx.listener(Self::exit_full_screen))
+            .on_action(cx.listener(Self::toggle_stats))
+            .on_action(cx.listener(Self::toggle_info))
+            .on_action(cx.listener(Self::next_scaling_mode))
+            .on_action(cx.listener(Self::next_aspect))
+            .on_action(cx.listener(Self::next_device))
+            .on_action(cx.listener(Self::next_video_mode))
+            .on_action(cx.listener(Self::automatic_video_mode))
+            .on_action(cx.listener(Self::toggle_mute))
+            .on_action(cx.listener(Self::volume_up))
+            .on_action(cx.listener(Self::volume_down))
+            .on_action(cx.listener(Self::audio_later))
+            .on_action(cx.listener(Self::audio_earlier))
+            .on_action(cx.listener(Self::next_audio_input))
+            .size_full()
+            .relative()
+            .bg(gpui::black())
+            .text_color(gpui::white())
+            .child(self.video_view.clone())
+            .children(message)
+            .children(stats)
+            .children(info)
+            .children(status)
+    }
+}
+
+fn audio_lines(audio: &AudioState) -> Vec<String> {
+    let mut lines = Vec::new();
+    match &audio.passthrough {
+        Some(passthrough) => lines.push(passthrough.description().to_string()),
+        None => lines.push("not playing".to_string()),
+    }
+    if let Some(problem) = &audio.problem {
+        lines.push(problem.clone());
+    }
+    if let Some(note) = audio.quirk.description() {
+        lines.push(note.to_string());
+    }
+    lines
+}
+
+fn shortcut_lines() -> Vec<String> {
+    actions::SHORTCUT_HELP.iter().map(|(keys, meaning)| format!("{keys}: {meaning}")).collect()
+}
+
+// ----- background loops -----------------------------------------------------
+
+/// Turns "frame waiting" pings from the capture thread into redraws of the
+/// video view only.
+fn spawn_video_waker(
+    video_view: &Entity<VideoView>,
+    cx: &mut Context<PlayerView>,
+) -> UnboundedSender<()> {
+    let (sender, mut receiver) = unbounded::<()>();
+    let video_view = video_view.downgrade();
+    cx.spawn(async move |_, cx| {
+        while receiver.next().await.is_some() {
+            let redrawn = video_view.update(cx, |_, cx| cx.notify());
+            if redrawn.is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+    sender
+}
+
+/// Delivers hot-plug and permission events to the view on the UI thread.
+fn spawn_event_loop(cx: &mut Context<PlayerView>) -> UnboundedSender<BackgroundEvent> {
+    let (sender, mut receiver) = unbounded::<BackgroundEvent>();
+    cx.spawn(async move |this, cx| {
+        while let Some(event) = receiver.next().await {
+            if this.update(cx, |this, cx| this.handle_background_event(event, cx)).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+    sender
+}
+
+/// Refreshes overlays a few times a second (stats, "no picture" check).
+fn spawn_overlay_ticker(cx: &mut Context<PlayerView>) {
+    cx.spawn(async move |this, cx| {
+        loop {
+            cx.background_executor().timer(OVERLAY_REFRESH).await;
+            if this.update(cx, |this, cx| this.tick(cx)).is_err() {
+                break;
+            }
+        }
+    })
+    .detach();
+}

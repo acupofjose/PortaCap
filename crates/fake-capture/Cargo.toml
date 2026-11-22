@@ -1,0 +1,13 @@
+[package]
+name = "fake-capture"
+description = "Synthetic capture device: NV12 test patterns, frame timing with jitter, and test audio. For running PortaCap without hardware."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

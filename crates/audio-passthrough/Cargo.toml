@@ -1,0 +1,19 @@
+[package]
+name = "audio-passthrough"
+description = "Plays the capture card's audio on the Mac's output with low, steady latency."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+audio-core.workspace = true
+fake-capture.workspace = true
+cpal.workspace = true
+rtrb.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
