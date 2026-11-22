@@ -36,6 +36,7 @@ fn main() {
 
     Application::new().run(move |cx: &mut App| {
         actions::register(cx);
+        actions::register_menus(cx);
         let bounds = Bounds::centered(None, size(px(1280.0), px(720.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

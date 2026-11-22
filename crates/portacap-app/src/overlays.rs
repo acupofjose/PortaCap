@@ -38,8 +38,11 @@ pub fn info_panel(sections: Vec<(String, Vec<String>)>) -> AnyElement {
 /// A centred message with a title and steps, for "no picture" and friends.
 /// `extra` goes under the steps (for example a button).
 pub fn centred_message(title: &str, lines: &[String], extra: Option<AnyElement>) -> AnyElement {
+    // `top_0`/`left_0` keep the overlay on the window; without them it is placed below the video.
     div()
         .absolute()
+        .top_0()
+        .left_0()
         .size_full()
         .flex()
         .items_center()

@@ -14,13 +14,22 @@ use crate::settings_panel::{DeviceRow, PanelAction, PanelData};
 impl PlayerView {
     /// Copies what the panel shows out of the view.
     pub(super) fn panel_data(&self, cx: &Context<Self>) -> PanelData {
-        let video = self.video_view.read(cx);
-        let active = self.active.as_ref();
         let audio_inputs = if self.fake_scenario.is_some() {
             Vec::new()
         } else {
             audio_passthrough::input_device_names()
         };
+        self.panel_data_with_audio(audio_inputs, cx)
+    }
+
+    /// Like [`Self::panel_data`], with the audio input list given (tests supply their own).
+    pub(super) fn panel_data_with_audio(
+        &self,
+        audio_inputs: Vec<String>,
+        cx: &Context<Self>,
+    ) -> PanelData {
+        let video = self.video_view.read(cx);
+        let active = self.active.as_ref();
         PanelData {
             devices: self
                 .devices
@@ -328,6 +337,24 @@ mod tests {
         visual.update(|window, cx| window.draw(cx).clear());
         let drawn = read(window, cx, |view, _| view.open_panel == Some(OpenPanel::Settings));
         assert!(drawn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn settings_panel_is_laid_out_inside_the_window(cx: &mut TestAppContext) {
+        let (window, path) = open_view(cx, "layout");
+        window
+            .update(cx, |view, _, _| view.open_panel = Some(OpenPanel::Settings))
+            .expect("view alive");
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        let window_size = gpui::size(gpui::px(1280.0), gpui::px(720.0));
+        visual.simulate_resize(window_size);
+        visual.update(|window, cx| window.draw(cx).clear());
+        let bounds = visual.debug_bounds("settings-panel").expect("panel was laid out");
+        eprintln!("settings panel bounds: {bounds:?}");
+        assert!(bounds.origin.x >= gpui::px(0.0) && bounds.origin.y >= gpui::px(0.0), "{bounds:?}");
+        assert!(bounds.right() <= window_size.width, "panel fits across: {bounds:?}");
+        assert!(bounds.bottom() <= window_size.height, "panel fits down: {bounds:?}");
         let _ = std::fs::remove_file(path);
     }
 }

@@ -125,6 +125,7 @@ pub fn start_audio(
     } else {
         let names = audio_passthrough::input_device_names();
         let Some(index) = find_matching_audio_device(&device.name, &names, preferred_input) else {
+            tracing::warn!(device = %device.name, inputs = ?names, "no audio input matches this device");
             return AudioState {
                 quirk,
                 problem: Some("No matching audio input found. Press ⇧A to pick one.".into()),

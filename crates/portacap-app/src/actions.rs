@@ -1,7 +1,7 @@
 //! Keyboard shortcuts. Single keys, because during play the user is holding
 //! a controller and reaches for the laptop only now and then.
 
-use gpui::{App, KeyBinding, actions};
+use gpui::{App, KeyBinding, Menu, MenuItem, SystemMenuType, actions};
 
 /// Key context set on the player view; bindings below only fire inside it.
 pub const PLAYER_CONTEXT: &str = "PortaCapPlayer";
@@ -54,6 +54,56 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("shift-a", NextAudioInput, player),
     ]);
     cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
+}
+
+/// Fills the macOS menu bar. Without this the app has no menus at all, and macOS shows
+/// nothing at the top of the screen for it. Shortcut hints next to each item come from
+/// the key bindings above. The first menu's title is the app name macOS shows in bold;
+/// outside an app bundle macOS uses the executable name for that title instead.
+pub fn register_menus(cx: &mut App) {
+    cx.set_menus(vec![
+        Menu {
+            name: "PortaCap".into(),
+            items: vec![
+                MenuItem::action("Settings…", ToggleSettings),
+                MenuItem::separator(),
+                MenuItem::os_submenu("Services", SystemMenuType::Services),
+                MenuItem::separator(),
+                MenuItem::action("Quit PortaCap", Quit),
+            ],
+        },
+        Menu {
+            name: "Video".into(),
+            items: vec![
+                MenuItem::action("Next Capture Device", NextDevice),
+                MenuItem::action("Next Video Mode", NextVideoMode),
+                MenuItem::action("Automatic Video Mode", AutomaticVideoMode),
+                MenuItem::separator(),
+                MenuItem::action("Next Scaling Mode", NextScalingMode),
+                MenuItem::action("Next Aspect", NextAspect),
+            ],
+        },
+        Menu {
+            name: "Audio".into(),
+            items: vec![
+                MenuItem::action("Mute / Unmute", ToggleMute),
+                MenuItem::action("Volume Up", VolumeUp),
+                MenuItem::action("Volume Down", VolumeDown),
+                MenuItem::separator(),
+                MenuItem::action("Audio Later", AudioLater),
+                MenuItem::action("Audio Earlier", AudioEarlier),
+                MenuItem::action("Next Audio Input", NextAudioInput),
+            ],
+        },
+        Menu {
+            name: "View".into(),
+            items: vec![
+                MenuItem::action("Full Screen", ToggleFullScreen),
+                MenuItem::action("Stats Overlay", ToggleStats),
+                MenuItem::action("Info Panel", ToggleInfo),
+            ],
+        },
+    ]);
 }
 
 /// Shortcut list for the info panel.

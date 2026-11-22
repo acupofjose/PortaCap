@@ -104,7 +104,7 @@ pub struct PanelData {
 
 /// Draws the panel centred over the video.
 pub fn render(data: &PanelData, cx: &mut Context<PlayerView>) -> AnyElement {
-    let body = div()
+    let body = panel_root()
         .id("settings-panel")
         .w(px(620.0))
         .max_h_full()
@@ -123,8 +123,12 @@ pub fn render(data: &PanelData, cx: &mut Context<PlayerView>) -> AnyElement {
         .child(picture_section(data, cx))
         .child(audio_section(data, cx))
         .child(other_section(data, cx));
+    // `top_0`/`left_0` matter: an absolute box without them is placed where it would
+    // have sat in the flow, which is below the full-height video view, off screen.
     div()
         .absolute()
+        .top_0()
+        .left_0()
         .size_full()
         .p_4()
         .flex()
@@ -132,6 +136,14 @@ pub fn render(data: &PanelData, cx: &mut Context<PlayerView>) -> AnyElement {
         .justify_center()
         .child(body)
         .into_any_element()
+}
+
+/// The panel's outer box. Tests can look it up by name to check where it was laid out.
+fn panel_root() -> gpui::Div {
+    let root = div();
+    #[cfg(test)]
+    let root = root.debug_selector(|| "settings-panel".to_string());
+    root
 }
 
 fn header(cx: &mut Context<PlayerView>) -> AnyElement {

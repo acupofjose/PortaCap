@@ -42,8 +42,19 @@ fn significant_words(name: &str) -> Vec<String> {
     name.split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
         .map(str::to_lowercase)
+        .map(normalise_usb_word)
         .filter(|word| !GENERIC_WORDS.contains(&word.as_str()))
         .collect()
+}
+
+/// Turns "usb2" and "usb3" into "usb". An MS2130 stick is "USB3 Video" but its audio
+/// part is "USB2 Digital Audio" (the audio interface runs at USB 2 speed), so the
+/// digit says nothing about which device it is.
+fn normalise_usb_word(word: String) -> String {
+    let is_usb_version = word.strip_prefix("usb").is_some_and(|rest| {
+        !rest.is_empty() && rest.chars().all(|character| character.is_ascii_digit())
+    });
+    if is_usb_version { "usb".to_string() } else { word }
 }
 
 fn shared_word_score(video_words: &[String], audio_words: &[String]) -> u32 {
@@ -65,6 +76,18 @@ mod tests {
     #[test]
     fn matches_ms2130_pair() {
         let inputs = names(&["MacBook Pro Microphone", "USB3 Audio", "AirPods Pro"]);
+        assert_eq!(find_matching_audio_device("USB3 Video", &inputs, None), Some(1));
+    }
+
+    #[test]
+    fn matches_real_ms2130_names_despite_usb_version_digit() {
+        // Names seen on a Mac with a 345f:2133 stick plugged in.
+        let inputs = names(&[
+            "Matrim Microphone",
+            "USB2 Digital Audio",
+            "MacBook Pro Microphone",
+            "Jump Desktop Microphone",
+        ]);
         assert_eq!(find_matching_audio_device("USB3 Video", &inputs, None), Some(1));
     }
 
