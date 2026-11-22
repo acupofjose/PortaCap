@@ -1,0 +1,36 @@
+# Using PortaCap
+
+## What it does
+
+- Finds capture devices and follows them as you plug them in and out.
+- Reads every video mode the device offers and picks the best one for games: smooth 60 fps
+  first, raw over MJPEG, 1080p preferred. Or step through modes by hand (`V`).
+- Tells you what it knows about the HDMI signal (and what macOS cannot tell anyone).
+- Plays the device's audio with drift correction, so the delay stays put over hours. Fixes the
+  MS2109 "96 kHz mono" audio bug automatically.
+- Fit / fill / stretch / integer / 1:1 scaling, 16:9 or 4:3 override, full screen.
+- Explains black screens (HDCP) per console.
+
+## Shortcuts
+
+| Key | Action |
+|---|---|
+| `F` or `⌃⌘F` | full screen (`Esc` leaves) |
+| `Tab` | stats overlay (fps, jitter, latency, audio buffer) |
+| `I` | info panel: device, all video modes, HDMI signal, audio, shortcuts |
+| `S` / `A` | next scaling mode / aspect override |
+| `D` | next capture device |
+| `V` / `⇧V` | next video mode (remembered per model) / back to automatic |
+| `M`, `↑`, `↓` | mute, volume |
+| `[` / `]` | audio earlier / later |
+| `⇧A` | next audio input (remembered per device) |
+| `⌘Q` | quit |
+
+## Travel tips
+
+- Set the console to **1080p** output. Many sticks tell the console they accept 4K, then
+  downscale, which costs time and frame rate.
+- **PS5:** turn off Settings > System > HDMI > Enable HDCP *before* you leave, while you still
+  have a TV. Switch, Switch 2 and Xbox turn HDCP off for games by themselves.
+- Plug the stick straight into a USB-C / Thunderbolt port with a short USB 3 cable. On USB 2
+  you get MJPEG only (PortaCap warns you in the info panel).
