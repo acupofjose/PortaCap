@@ -42,9 +42,13 @@ packaging/macos/bundle.sh target/release/portacap dist            # ad-hoc signe
 packaging/macos/bundle.sh target/release/portacap dist "Developer ID Application: You (TEAMID)"
 ```
 
-To share the app with other Macs, sign with a Developer ID identity and notarize the zip:
-`xcrun notarytool submit dist/PortaCap-*.zip --keychain-profile <profile> --wait`, then
-`xcrun stapler staple dist/PortaCap.app`.
+To share the app with other Macs, sign with a Developer ID identity and notarize it. Create the
+notary credentials once (it asks for an app-specific password from appleid.apple.com):
+
+```sh
+xcrun notarytool store-credentials portacap-notary --apple-id <your Apple ID> --team-id 33JAVP3L8P
+packaging/macos/notarize.sh dist portacap-notary    # submits, waits, staples, re-zips
+```
 
 macOS asks for **camera** and **microphone** access on first launch: that is how macOS lets
 apps read capture devices. To see the prompt again:
@@ -106,8 +110,10 @@ Conventions and the rules for AI coding agents are in [`CLAUDE.md`](CLAUDE.md).
 
 1. **Portable crates** on any Linux runner (`ubuntu-latest`): format, clippy, tests.
 2. **App** on a self-hosted Apple Silicon Mac with the label `macos-arm64`: clippy and tests
-   for the whole workspace, release build, bundle, ad-hoc sign, and upload
-   `PortaCap-<version>-macos-arm64.zip` as an artifact. Tags `v*` also publish a Gitea release.
+   for the whole workspace, release build, bundle, sign, and upload
+   `PortaCap-<version>-macos-arm64.zip` as an artifact. The runner signs with the Developer ID
+   identity in its keychain when there is one (ad-hoc otherwise) and notarizes when the
+   `portacap-notary` keychain profile exists. Tags `v*` also publish a Gitea release.
 
 Set up the Mac runner once:
 

@@ -85,10 +85,29 @@ jobs:
       - name: Build release binary
         run: cargo build --release -p portacap-app
 
-      - name: Bundle and sign (ad-hoc)
+      # The runner is the developer's own Mac, so the Developer ID identity sits in its login
+      # keychain. Use it when present; otherwise fall back to an ad-hoc signature.
+      - name: Bundle and sign
         run: |
           mkdir -p dist
-          packaging/macos/bundle.sh "$CARGO_TARGET_DIR/release/portacap" dist
+          identity="$(security find-identity -v -p codesigning \
+            | sed -n 's/.*"\(Developer ID Application:[^"]*\)".*/\1/p' | head -n 1)"
+          identity="${identity:--}"
+          echo "Signing identity: $identity"
+          packaging/macos/bundle.sh "$CARGO_TARGET_DIR/release/portacap" dist "$identity"
+          echo "PORTACAP_SIGNING_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      # Needs the keychain profile made once with `notarytool store-credentials` (see
+      # packaging/macos/notarize.sh). Skipped, with a notice, if the profile is missing.
+      - name: Notarize
+        if: ${{ env.PORTACAP_SIGNING_IDENTITY != '-' }}
+        run: |
+          profile=portacap-notary
+          if xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1; then
+            packaging/macos/notarize.sh dist "$profile"
+          else
+            echo "::notice::No notarytool keychain profile '$profile'; skipping notarization."
+          fi
 
       - name: Smoke test with the fake device
         # Opens a window, so it needs a logged-in GUI session on the runner.

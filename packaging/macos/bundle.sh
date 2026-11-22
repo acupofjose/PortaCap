@@ -38,8 +38,15 @@ plutil -lint "$app_dir/Contents/Info.plist"
 cp "$script_dir/PortaCap.icns" "$app_dir/Contents/Resources/PortaCap.icns"
 
 # Hardened runtime + entitlements, so camera/microphone behave the same as
-# in a notarized release build.
-codesign --force --deep --options runtime --timestamp=none \
+# in a notarized release build. A real identity also gets Apple's secure timestamp,
+# which notarization requires; an ad-hoc signature has no use for one (and signing
+# offline then still works).
+if [ "$signing_identity" = "-" ]; then
+    timestamp_flag="--timestamp=none"
+else
+    timestamp_flag="--timestamp"
+fi
+codesign --force --deep --options runtime "$timestamp_flag" \
     --entitlements "$script_dir/entitlements.plist" \
     --sign "$signing_identity" "$app_dir"
 codesign --verify --strict --verbose=2 "$app_dir"
