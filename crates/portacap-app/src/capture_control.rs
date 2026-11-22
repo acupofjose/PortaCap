@@ -135,6 +135,9 @@ pub fn start_audio(
     control: PassthroughControl,
 ) -> AudioState {
     let quirk = AudioQuirk::for_device(device.usb_ids);
+    if let Some(note) = quirk.description() {
+        tracing::info!(event = "audio_quirk", device = device.name.as_str(), note, "hwtest");
+    }
     let (source, input_name) = if is_fake {
         (AudioSource::TestTone, "test tone".to_string())
     } else {

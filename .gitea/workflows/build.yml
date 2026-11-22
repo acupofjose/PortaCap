@@ -48,6 +48,9 @@ jobs:
       - name: Test
         run: cargo test
 
+      - name: Hardware-test log checker
+        run: python3 -m unittest discover tools/hwtest
+
   macos-app:
     name: App (macOS, Apple Silicon)
     runs-on: macos-arm64

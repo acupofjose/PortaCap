@@ -53,6 +53,9 @@ lists one device, so device switching needs two real capture devices to test.
 
 ## Device testing log
 
+How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwtest.sh`).
+
+
 - 2026-11-22, MacBook Pro. First with no capture card: fake-device runs pass; camera permission was undecided for the agent's process, so no real frames from it. Then the user ran the app with an MS2130 stick (USB3 Video, 345f:2133, audio "USB2 Digital Audio"): video ran well (1080p NV12, `Exact`), audio initially failed because "USB3" and "USB2" were treated as different words (fixed). Also found and fixed: overlays drawn off screen, no menu bar.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings panel (`,`) and pick a camera.

@@ -28,6 +28,7 @@ use crate::settings_panel;
 use crate::video_view::VideoView;
 
 mod panel_actions;
+mod telemetry;
 
 /// How often overlays and the "no picture" check refresh.
 const OVERLAY_REFRESH: Duration = Duration::from_millis(250);
@@ -83,6 +84,11 @@ pub struct PlayerView {
     open_panel: Option<OpenPanel>,
     /// When the mouse last moved over the window, for hiding the pointer in full screen.
     last_mouse_move: Instant,
+    /// Seconds between periodic stats log lines (`PORTACAP_LOG_STATS`), if enabled.
+    stats_log_interval: Option<Duration>,
+    last_stats_log: Instant,
+    last_logged_presence: Option<SignalPresence>,
+    was_pointer_hidden: bool,
     smoke_test_deadline: Option<Instant>,
     _hotplug: Option<HotplugWatcher>,
 }
@@ -145,6 +151,10 @@ impl PlayerView {
             status: None,
             open_panel: None,
             last_mouse_move: Instant::now(),
+            stats_log_interval: telemetry::stats_log_interval_from_env(),
+            last_stats_log: Instant::now(),
+            last_logged_presence: None,
+            was_pointer_hidden: false,
             smoke_test_deadline,
             _hotplug: Some(hotplug),
         };
@@ -162,6 +172,7 @@ impl PlayerView {
             return;
         }
         self.camera_access = capture_macos::camera_access();
+        tracing::info!(event = "permissions", camera = ?self.camera_access, "hwtest");
         match self.camera_access {
             AccessState::Granted => self.refresh_devices(cx),
             AccessState::NotDetermined => {
@@ -196,10 +207,13 @@ impl PlayerView {
 
     fn apply_device_list(&mut self, devices: Vec<CaptureDevice>, cx: &mut Context<Self>) {
         self.devices = devices;
+        let names: Vec<&str> = self.devices.iter().map(|device| device.name.as_str()).collect();
+        tracing::info!(event = "devices", count = names.len(), names = ?names, "hwtest");
         let active_is_gone = self.active.as_ref().is_some_and(|active| {
             !self.devices.iter().any(|device| device.unique_id == active.device.unique_id)
         });
         if active_is_gone {
+            tracing::info!(event = "device_lost", "hwtest");
             self.stop_active(cx);
             self.show_status("Capture device disconnected");
         }
@@ -258,12 +272,25 @@ impl PlayerView {
                 if let NegotiationOutcome::Substituted { actual, .. } = &active.report.outcome {
                     self.show_status(&format!("Device chose a different mode: {actual}"));
                 }
+                tracing::info!(
+                    event = "capture_started",
+                    device = active.device.name.as_str(),
+                    mode = active.report.active_mode.to_string().as_str(),
+                    fps = active.report.active_fps,
+                    outcome = outcome_name(&active.report.outcome),
+                    usb_speed = ?active.usb_speed,
+                    audio_input = ?active.audio.input_name,
+                    audio_running = active.audio.passthrough.is_some(),
+                    audio_problem = ?active.audio.problem,
+                    "hwtest"
+                );
                 self.settings.last_device_id = Some(active.device.unique_id.clone());
                 self.settings.save();
                 self.active = Some(active);
             }
             Err(message) => {
                 tracing::warn!(%message, "could not start capture");
+                tracing::info!(event = "capture_failed", message = message.as_str(), "hwtest");
                 self.start_error = Some(message);
             }
         }
@@ -337,6 +364,7 @@ impl PlayerView {
     }
 
     fn show_status(&mut self, text: &str) {
+        tracing::info!(event = "status", text, "hwtest");
         self.status = Some((text.to_string(), Instant::now()));
     }
 
@@ -380,6 +408,7 @@ impl PlayerView {
             cx.quit();
             return;
         }
+        self.log_telemetry();
         cx.notify();
     }
 }
@@ -394,6 +423,11 @@ impl PlayerView {
         window: &mut Window,
         _: &mut Context<Self>,
     ) {
+        tracing::info!(
+            event = "fullscreen",
+            state = if window.is_fullscreen() { "leave" } else { "enter" },
+            "hwtest"
+        );
         window.toggle_fullscreen();
     }
 
@@ -408,6 +442,7 @@ impl PlayerView {
             self.open_panel = None;
             cx.notify();
         } else if window.is_fullscreen() {
+            tracing::info!(event = "fullscreen", state = "leave", "hwtest");
             window.toggle_fullscreen();
         }
     }
@@ -698,6 +733,7 @@ impl Render for PlayerView {
         let is_cursor_hidden = window.is_fullscreen()
             && self.open_panel.is_none()
             && self.last_mouse_move.elapsed() > CURSOR_HIDE_DELAY;
+        self.log_pointer_change(is_cursor_hidden);
 
         div()
             .key_context(PLAYER_CONTEXT)
@@ -768,6 +804,14 @@ impl PlayerView {
                 }))
                 .into_any_element(),
         )
+    }
+}
+
+/// "Exact" or "Substituted", for log lines (the full value has spaces and braces).
+fn outcome_name(outcome: &NegotiationOutcome) -> &'static str {
+    match outcome {
+        NegotiationOutcome::Exact => "Exact",
+        NegotiationOutcome::Substituted { .. } => "Substituted",
     }
 }
 
