@@ -57,6 +57,7 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
 
 
 - 2026-11-22, MacBook Pro. First with no capture card: fake-device runs pass; camera permission was undecided for the agent's process, so no real frames from it. Then the user ran the app with an MS2130 stick (USB3 Video, 345f:2133, audio "USB2 Digital Audio"): video ran well (1080p NV12, `Exact`), audio initially failed because "USB3" and "USB2" were treated as different words (fixed). Also found and fixed: overlays drawn off screen, no menu bar.
+- 2026-11-22, `hwtest baseline` on the MS2130 stick (USB3 Video 345f:2133, link read as USB 3): **PASS**, but short (about 10 s of stats). Mode 1920×1080 NV12 from the 240 fps range, locked at 120 fps (the display ceiling), `Exact`; arrival 120.0 fps; game content 59–60 fps; arrival→draw p95 about 5 ms; 0 underruns; 2 skipped frames; audio on `USB2 Digital Audio`. The audio buffer fell steadily from 35.9 to 27.5 ms over those 10 s; it may be settling to its target, so the 10-minute `drift` step decides.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings panel (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.
