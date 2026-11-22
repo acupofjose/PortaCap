@@ -61,8 +61,7 @@ lists one device, so device switching needs two real capture devices to test.
 ## Known gaps
 
 - The pointer hides after 2 s without movement in full screen (`CursorStyle::None`). Built, **not yet seen** in full screen.
-- Integer and 1:1 modes place the picture on whole pixels, but GPUI's surface sampler is
-  linear, so pixels are not perfectly sharp.
+- Integer scaling samples brightness nearest-neighbour through a patched GPUI shader (D-012, `vendor/gpui`). It compiles and the app runs with it, but the crispness has **not been checked by eye** yet.
 - USB link speed is read from IOKit for USB cameras (`capture-macos/src/usb_speed.rs`); the mode-list guess is only a fallback.
 - The fake device draws its test card on the CPU; in debug builds it may run below 60 fps.
   Use `--release` for timing checks.

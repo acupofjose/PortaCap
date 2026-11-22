@@ -76,3 +76,21 @@ then raw over MJPEG, then the preferred resolution. Tests cover MS2109 (USB 2) a
 
 `packaging/macos/bundle.sh` builds the `.app` with `cp`, `sed`, `plutil`, `codesign` and
 `ditto`, which every Mac has. No extra tool to install on the CI runner.
+
+## D-012 — Vendored GPUI 0.2.2 with one shader change, for sharp integer scaling
+
+GPUI's video surface shader always samples with a linear filter, so the "integer" scaling mode
+(an exact whole-number multiple of the picture) came out slightly soft: every video pixel was
+blurred into its neighbours. GPUI has no per-surface sampler setting.
+
+`vendor/gpui` is GPUI 0.2.2 from crates.io, selected by `[patch.crates-io]` in the root
+`Cargo.toml`, with a single change in `src/platform/mac/shaders.metal` (the diff is in
+`docs/patches/gpui-0.2.2-sharp-surface.patch`). The shader now works out how many screen pixels
+each video pixel covers. When that is a whole number of at least 1, brightness is sampled
+nearest-neighbour, so pixels stay square. Colour keeps smooth filtering because it is stored at
+half resolution. Every other size is drawn exactly as before.
+
+The GPUI version has not changed, so D-001 still holds. Examples, tests and docs of the crate
+are left out of `vendor/gpui` to keep it small (3 MB). **When bumping GPUI, re-apply the patch
+to the new `shaders.metal`, or drop the vendor directory if upstream gains a sampler option.**
+Licence: GPUI is Apache-2.0; `vendor/gpui/LICENSE-APACHE` stays with it.

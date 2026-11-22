@@ -1,0 +1,57 @@
+--- gpui-0.2.2/src/platform/mac/shaders.metal	2006-07-23 20:21:28
++++ vendor/gpui/src/platform/mac/shaders.metal	2026-11-22 12:47:35
+@@ -837,12 +837,15 @@
+ struct SurfaceVertexOutput {
+   float4 position [[position]];
+   float2 texture_position;
++  // PortaCap patch: device pixels drawn per texel, to pick sharp sampling.
++  float2 texels_scale;
+   float clip_distance [[clip_distance]][4];
+ };
+ 
+ struct SurfaceFragmentInput {
+   float4 position [[position]];
+   float2 texture_position;
++  float2 texels_scale;
+ };
+ 
+ vertex SurfaceVertexOutput surface_vertex(
+@@ -862,9 +865,12 @@
+   // We are going to copy the whole texture, so the texture position corresponds
+   // to the current vertex of the unit triangle.
+   float2 texture_position = unit_vertex;
++  float2 texels_scale = float2(surface.bounds.size.width / float(texture_size->width),
++                               surface.bounds.size.height / float(texture_size->height));
+   return SurfaceVertexOutput{
+       device_position,
+       texture_position,
++      texels_scale,
+       {clip_distance.x, clip_distance.y, clip_distance.z, clip_distance.w}};
+ }
+ 
+@@ -874,13 +880,24 @@
+                                  texture2d<float> cb_cr_texture
+                                  [[texture(SurfaceInputIndex_CbCrTexture)]]) {
+   constexpr sampler texture_sampler(mag_filter::linear, min_filter::linear);
++  constexpr sampler sharp_sampler(mag_filter::nearest, min_filter::nearest);
++  // PortaCap patch: when the picture is drawn at a whole-number multiple of its own
++  // size (the "integer" and "1:1" scaling modes) take brightness from the nearest texel,
++  // so pixels stay square and crisp. Colour stays smooth: it is stored at half resolution.
++  // Any other size keeps the original smooth filtering.
++  float2 scale_rounded = round(input.texels_scale);
++  bool is_whole_multiple = all(scale_rounded >= 1.0) &&
++                           all(abs(input.texels_scale - scale_rounded) < 0.01);
+   const float4x4 ycbcrToRGBTransform =
+       float4x4(float4(+1.0000f, +1.0000f, +1.0000f, +0.0000f),
+                float4(+0.0000f, -0.3441f, +1.7720f, +0.0000f),
+                float4(+1.4020f, -0.7141f, +0.0000f, +0.0000f),
+                float4(-0.7010f, +0.5291f, -0.8860f, +1.0000f));
++  float luma = is_whole_multiple
++      ? y_texture.sample(sharp_sampler, input.texture_position).r
++      : y_texture.sample(texture_sampler, input.texture_position).r;
+   float4 ycbcr = float4(
+-      y_texture.sample(texture_sampler, input.texture_position).r,
++      luma,
+       cb_cr_texture.sample(texture_sampler, input.texture_position).rg, 1.0);
+ 
+   return ycbcrToRGBTransform * ycbcr;

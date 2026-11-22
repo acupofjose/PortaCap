@@ -91,3 +91,10 @@ cast_possible_wrap = "allow"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# GPUI 0.2.2 with one change: its video surface shader draws the picture with smooth
+# filtering even when it is shown at an exact whole-number multiple (integer / 1:1 scaling),
+# which softens the pixels. The copy in vendor/gpui differs only in
+# src/platform/mac/shaders.metal; see docs/DECISIONS.md (D-012) and docs/patches/.
+[patch.crates-io]
+gpui = { path = "vendor/gpui" }

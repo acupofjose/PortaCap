@@ -18,7 +18,8 @@
   what is unverified: `docs/STATUS.md`. Read STATUS before starting work.
 - Rust stable, edition 2024. macOS 14+ on Apple Silicon. UI = GPUI (version pinned in the root
   `Cargo.toml`, see D-001). Do not bump GPUI without a dedicated PR and a re-run of the M0
-  checks in `docs/STATUS.md`.
+  checks in `docs/STATUS.md`. GPUI is vendored in `vendor/gpui` with one shader patch
+  (D-012); a bump must re-apply `docs/patches/gpui-0.2.2-sharp-surface.patch`.
 - Video path: AVFoundation → `CVPixelBuffer` (NV12 full range, `420f`) → `gpui::surface()`.
   No CPU copies of pixel data.
 - Never write to capture-device firmware, EEPROM or EDID. Vendor HID access is read-only and
