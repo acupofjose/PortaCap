@@ -43,7 +43,10 @@ const STATUS_DURATION: Duration = Duration::from_secs(2);
 const VOLUME_STEP: f32 = 0.05;
 /// A/V offset change per key press, and its limits.
 const AV_OFFSET_STEP_MS: i32 = 5;
-const AV_OFFSET_RANGE_MS: std::ops::RangeInclusive<i32> = -10..=200;
+/// The negative end is -5 ms because a lower offset shrinks the audio buffer target to about
+/// 5 ms, which is below what the output callbacks need: the hardware test measured over 200
+/// underruns (audible dropouts) at -10 ms and none at -5 ms.
+const AV_OFFSET_RANGE_MS: std::ops::RangeInclusive<i32> = -5..=200;
 
 /// Things that happen off the UI thread and need the view's attention.
 #[derive(Clone, Copy)]
@@ -128,8 +131,11 @@ impl PlayerView {
             .ok()
             .and_then(|seconds| seconds.parse::<u64>().ok())
             .map(|seconds| Instant::now() + Duration::from_secs(seconds));
-        let audio_control =
-            PassthroughControl::new(settings.volume, settings.is_muted, settings.av_offset_ms);
+        let audio_control = PassthroughControl::new(
+            settings.volume,
+            settings.is_muted,
+            settings.av_offset_ms.clamp(*AV_OFFSET_RANGE_MS.start(), *AV_OFFSET_RANGE_MS.end()),
+        );
 
         let hotplug_sender = background_events.clone();
         let hotplug = HotplugWatcher::start(move || {
