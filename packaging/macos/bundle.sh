@@ -33,6 +33,10 @@ sed -e "s/__VERSION__/$version/" -e "s/__BUILD__/$build_number/" \
     "$script_dir/Info.plist" > "$app_dir/Contents/Info.plist"
 plutil -lint "$app_dir/Contents/Info.plist"
 
+# Finder, the Dock and the app switcher read the icon from Resources, named by
+# CFBundleIconFile in Info.plist. Regenerate with: swift tools/icon/make-icon.swift
+cp "$script_dir/PortaCap.icns" "$app_dir/Contents/Resources/PortaCap.icns"
+
 # Hardened runtime + entitlements, so camera/microphone behave the same as
 # in a notarized release build.
 codesign --force --deep --options runtime --timestamp=none \

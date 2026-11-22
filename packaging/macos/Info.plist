@@ -11,6 +11,9 @@
     <string>dev.portacap.PortaCap</string>
     <key>CFBundleExecutable</key>
     <string>portacap</string>
+    <!-- Icon file name without extension; the file is copied into Resources by bundle.sh. -->
+    <key>CFBundleIconFile</key>
+    <string>PortaCap</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
