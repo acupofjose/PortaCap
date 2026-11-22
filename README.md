@@ -19,4 +19,5 @@ silicon (macOS 14 or later).
 
 ## License
 
-Dual-licensed under either the MIT license or the Apache License 2.0, at your option.
+Dual-licensed under either the [MIT license](LICENSE-MIT) or the
+[Apache License 2.0](LICENSE-APACHE), at your option.
