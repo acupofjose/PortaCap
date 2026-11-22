@@ -35,6 +35,10 @@ pub struct Settings {
     pub display_refresh_hz: f64,
     /// Whether the stats overlay is visible.
     pub show_stats: bool,
+    /// Where this struct is saved. `None` means the standard location; tests
+    /// point it at a temporary file so they never touch the real settings.
+    #[serde(skip)]
+    pub file: Option<PathBuf>,
 }
 
 /// A hand-picked mode, stored by value (see `capture_core::SavedMode`).
@@ -75,6 +79,7 @@ impl Default for Settings {
             allow_compressed_modes: true,
             display_refresh_hz: 120.0,
             show_stats: false,
+            file: None,
         }
     }
 }
@@ -95,7 +100,7 @@ impl Settings {
     /// Saves settings. Failures are logged; losing a preference is not
     /// worth interrupting a game for.
     pub fn save(&self) {
-        let Some(path) = settings_path() else { return };
+        let Some(path) = self.file.clone().or_else(settings_path) else { return };
         let result = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
             let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
             std::fs::write(&path, text)
@@ -116,7 +121,12 @@ impl Settings {
     }
 }
 
+/// Where settings live. `PORTACAP_SETTINGS_PATH` overrides it, so tests and
+/// experiments never touch the real file.
 fn settings_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("PORTACAP_SETTINGS_PATH") {
+        return Some(PathBuf::from(path));
+    }
     let home = std::env::var_os("HOME")?;
     Some(
         PathBuf::from(home)

@@ -17,6 +17,8 @@ mod overlays;
 mod player_view;
 mod settings;
 #[cfg(target_os = "macos")]
+mod settings_panel;
+#[cfg(target_os = "macos")]
 mod video_view;
 
 #[cfg(target_os = "macos")]
@@ -28,6 +30,9 @@ fn main() {
 
     init_logging();
     let settings = settings::Settings::load();
+    let fake_scenario = std::env::var("PORTACAP_FAKE")
+        .ok()
+        .map(|value| fake_capture::Scenario::from_setting(&value));
 
     Application::new().run(move |cx: &mut App| {
         actions::register(cx);
@@ -41,7 +46,7 @@ fn main() {
             ..WindowOptions::default()
         };
         let opened = cx.open_window(options, |window, cx| {
-            cx.new(|cx| player_view::PlayerView::new(settings, window, cx))
+            cx.new(|cx| player_view::PlayerView::new(settings, fake_scenario, window, cx))
         });
         if let Err(error) = opened {
             tracing::error!(%error, "could not open the main window");

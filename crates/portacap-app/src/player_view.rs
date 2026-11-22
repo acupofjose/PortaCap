@@ -23,8 +23,11 @@ use crate::actions::{self, PLAYER_CONTEXT};
 use crate::capture_control::{self, ActiveCapture, AudioState, StartPlan};
 use crate::help_text;
 use crate::overlays;
-use crate::settings::{SavedModeSetting, Settings};
+use crate::settings::Settings;
+use crate::settings_panel;
 use crate::video_view::VideoView;
+
+mod panel_actions;
 
 /// How often overlays and the "no picture" check refresh.
 const OVERLAY_REFRESH: Duration = Duration::from_millis(250);
@@ -43,6 +46,15 @@ enum BackgroundEvent {
     DevicesChanged,
     /// The user answered the camera/microphone prompt.
     PermissionsAnswered,
+}
+
+/// Which large panel is open. Only one at a time, so they never cover each other.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpenPanel {
+    /// Device, mode, signal and shortcut information.
+    Info,
+    /// Clickable choices for device, mode, audio and picture.
+    Settings,
 }
 
 /// The root view.
@@ -65,14 +77,21 @@ pub struct PlayerView {
     dropped_frames_baseline: u64,
     status: Option<(String, Instant)>,
     show_stats: bool,
-    show_info: bool,
+    /// The big panel on screen, if any. Only one at a time.
+    open_panel: Option<OpenPanel>,
     smoke_test_deadline: Option<Instant>,
     _hotplug: Option<HotplugWatcher>,
 }
 
 impl PlayerView {
     /// Builds the view, starts the background loops and asks for permission.
-    pub fn new(settings: Settings, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `fake_scenario` (from `PORTACAP_FAKE`) swaps real hardware for test devices.
+    pub fn new(
+        settings: Settings,
+        fake_scenario: Option<Scenario>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let frames = FrameMailbox::new();
         let cadence = Arc::new(Mutex::new(CadenceTracker::new()));
         let video_view = cx.new(|_| {
@@ -90,8 +109,6 @@ impl PlayerView {
         let background_events = spawn_event_loop(cx);
         spawn_overlay_ticker(cx);
 
-        let fake_scenario =
-            std::env::var("PORTACAP_FAKE").ok().map(|value| Scenario::from_setting(&value));
         let smoke_test_deadline = std::env::var("PORTACAP_SMOKE")
             .ok()
             .and_then(|seconds| seconds.parse::<u64>().ok())
@@ -122,7 +139,7 @@ impl PlayerView {
             start_error: None,
             dropped_frames_baseline: 0,
             status: None,
-            show_info: false,
+            open_panel: None,
             smoke_test_deadline,
             _hotplug: Some(hotplug),
         };
@@ -309,6 +326,11 @@ impl PlayerView {
 
     // ----- small helpers ------------------------------------------------
 
+    /// Opens `panel`, or closes it if it is already the open one.
+    fn toggle_panel(&mut self, panel: OpenPanel) {
+        self.open_panel = if self.open_panel == Some(panel) { None } else { Some(panel) };
+    }
+
     fn show_status(&mut self, text: &str) {
         self.status = Some((text.to_string(), Instant::now()));
     }
@@ -370,16 +392,29 @@ impl PlayerView {
         window.toggle_fullscreen();
     }
 
-    #[allow(clippy::unused_self, reason = "GPUI action listeners are methods by convention")]
     fn exit_full_screen(
         &mut self,
         _: &actions::ExitFullScreen,
         window: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        if window.is_fullscreen() {
+        // Escape closes the settings panel first, and only then leaves full screen.
+        if self.open_panel == Some(OpenPanel::Settings) {
+            self.open_panel = None;
+            cx.notify();
+        } else if window.is_fullscreen() {
             window.toggle_fullscreen();
         }
+    }
+
+    fn toggle_settings(
+        &mut self,
+        _: &actions::ToggleSettings,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_panel(OpenPanel::Settings);
+        cx.notify();
     }
 
     fn toggle_stats(&mut self, _: &actions::ToggleStats, _: &mut Window, cx: &mut Context<Self>) {
@@ -389,7 +424,7 @@ impl PlayerView {
     }
 
     fn toggle_info(&mut self, _: &actions::ToggleInfo, _: &mut Window, cx: &mut Context<Self>) {
-        self.show_info = !self.show_info;
+        self.toggle_panel(OpenPanel::Info);
         cx.notify();
     }
 
@@ -439,30 +474,11 @@ impl PlayerView {
         cx: &mut Context<Self>,
     ) {
         let Some(active) = self.active.as_ref() else { return };
-        if self.is_starting || active.modes.is_empty() {
+        if active.modes.is_empty() {
             return;
         }
         let next_index = (active.choice.mode.index + 1) % active.modes.len();
-        let mode = active.modes[next_index].clone();
-        // Use the fastest rate of that mode; the user can tell from the HUD.
-        let Some(frame_rate) =
-            mode.frame_rate_ranges.iter().copied().max_by(|a, b| a.max_fps.total_cmp(&b.max_fps))
-        else {
-            return;
-        };
-        let choice = ModeChoice { mode, frame_rate };
-        self.settings.saved_modes.insert(
-            active.device.model_id.clone(),
-            SavedModeSetting {
-                width: choice.mode.width,
-                height: choice.mode.height,
-                pixel_format: choice.mode.pixel_format.as_text(),
-                fps: choice.requested_fps(),
-            },
-        );
-        self.settings.save();
-        self.show_status(&format!("Mode: {}", choice.mode));
-        self.restart_active(Some(choice), cx);
+        self.select_mode(next_index, cx);
     }
 
     fn automatic_video_mode(
@@ -471,14 +487,7 @@ impl PlayerView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(model_id) = self.active.as_ref().map(|active| active.device.model_id.clone())
-        else {
-            return;
-        };
-        self.settings.saved_modes.remove(&model_id);
-        self.settings.save();
-        self.show_status("Mode: automatic");
-        self.restart_active(None, cx);
+        self.use_automatic_mode(cx);
     }
 
     fn toggle_mute(&mut self, _: &actions::ToggleMute, _: &mut Window, cx: &mut Context<Self>) {
@@ -536,10 +545,7 @@ impl PlayerView {
             self.show_status("No audio inputs found");
             return;
         };
-        self.settings.audio_pairings.insert(active.device.name.clone(), next_name.clone());
-        self.settings.save();
-        self.show_status(&format!("Audio input: {next_name}"));
-        self.restart_audio(Some(next_name), cx);
+        self.select_audio_input(Some(next_name), cx);
     }
 }
 
@@ -672,9 +678,15 @@ impl Render for PlayerView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let report = self.signal_report();
         let stats = self.show_stats.then(|| overlays::stats_panel(self.stats_lines()));
-        let info = self.show_info.then(|| overlays::info_panel(self.info_sections(&report)));
+        let info = (self.open_panel == Some(OpenPanel::Info))
+            .then(|| overlays::info_panel(self.info_sections(&report)));
         let message = self.centred_message(&report, cx);
         let toast = self.status.as_ref().map(|(text, _)| overlays::status_toast(text));
+        let settings_panel = (self.open_panel == Some(OpenPanel::Settings)).then(|| {
+            let data = self.panel_data(cx);
+            settings_panel::render(&data, cx)
+        });
+        let settings_button = self.settings_button(cx);
 
         div()
             .key_context(PLAYER_CONTEXT)
@@ -683,6 +695,7 @@ impl Render for PlayerView {
             .on_action(cx.listener(Self::exit_full_screen))
             .on_action(cx.listener(Self::toggle_stats))
             .on_action(cx.listener(Self::toggle_info))
+            .on_action(cx.listener(Self::toggle_settings))
             .on_action(cx.listener(Self::next_scaling_mode))
             .on_action(cx.listener(Self::next_aspect))
             .on_action(cx.listener(Self::next_device))
@@ -702,7 +715,39 @@ impl Render for PlayerView {
             .children(message)
             .children(stats)
             .children(info)
+            .children(settings_button)
+            .children(settings_panel)
             .children(toast)
+    }
+}
+
+impl PlayerView {
+    /// A small gear in the bottom-left corner that opens the settings panel.
+    fn settings_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.open_panel == Some(OpenPanel::Settings) {
+            return None;
+        }
+        Some(
+            div()
+                .id("open-settings")
+                .absolute()
+                .bottom_2()
+                .left_2()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .bg(gpui::rgba(0x00_00_00_80))
+                .opacity(0.6)
+                .hover(|style| style.opacity(1.0))
+                .cursor_pointer()
+                .text_sm()
+                .child("⚙ Settings")
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.open_panel = Some(OpenPanel::Settings);
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
     }
 }
 

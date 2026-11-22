@@ -43,7 +43,9 @@ pub use permissions::{
 };
 pub use pixel_buffer::PixelBuffer;
 pub use session::{CaptureRequest, RunningCapture, StartReport, start_capture};
-pub use synthetic::{FAKE_DEVICE_ID, fake_device, fake_device_modes, start_fake_capture};
+pub use synthetic::{
+    FAKE_DEVICE_ID, fake_device, fake_device_modes, fake_devices, start_fake_capture,
+};
 
 /// One captured frame, ready to draw.
 #[derive(Debug, Clone)]

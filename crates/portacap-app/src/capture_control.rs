@@ -59,10 +59,10 @@ pub struct StartPlan {
     pub audio_control: PassthroughControl,
 }
 
-/// Lists devices: the fake one when `PORTACAP_FAKE` is set, else real ones.
+/// Lists devices: the fake ones when `PORTACAP_FAKE` is set, else real ones.
 pub fn list_devices(fake_scenario: Option<Scenario>) -> Vec<CaptureDevice> {
     if fake_scenario.is_some() {
-        return vec![capture_macos::fake_device()];
+        return capture_macos::fake_devices();
     }
     capture_macos::list_video_devices()
 }

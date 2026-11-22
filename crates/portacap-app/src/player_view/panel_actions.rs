@@ -1,0 +1,333 @@
+//! What the settings panel's buttons do, and the data they are drawn from.
+//!
+//! Kept apart from `player_view.rs` so that file stays about the window itself.
+//! The keyboard shortcuts and the panel share these methods, so a device or
+//! mode switch behaves the same however it was asked for.
+
+use capture_core::ModeChoice;
+use gpui::Context;
+
+use super::PlayerView;
+use crate::settings::SavedModeSetting;
+use crate::settings_panel::{DeviceRow, PanelAction, PanelData};
+
+impl PlayerView {
+    /// Copies what the panel shows out of the view.
+    pub(super) fn panel_data(&self, cx: &Context<Self>) -> PanelData {
+        let video = self.video_view.read(cx);
+        let active = self.active.as_ref();
+        let audio_inputs = if self.fake_scenario.is_some() {
+            Vec::new()
+        } else {
+            audio_passthrough::input_device_names()
+        };
+        PanelData {
+            devices: self
+                .devices
+                .iter()
+                .map(|device| DeviceRow {
+                    unique_id: device.unique_id.clone(),
+                    label: device.menu_label(),
+                })
+                .collect(),
+            active_device_id: active.map(|active| active.device.unique_id.clone()),
+            modes: active
+                .map(|active| active.modes.iter().map(ToString::to_string).collect())
+                .unwrap_or_default(),
+            active_mode_index: active.map(|active| active.report.active_mode.index),
+            has_saved_mode: active.is_some_and(|active| {
+                self.settings.saved_modes.contains_key(&active.device.model_id)
+            }),
+            audio_inputs,
+            active_audio_input: active.and_then(|active| active.audio.input_name.clone()),
+            is_audio_input_pinned: active.is_some_and(|active| {
+                self.settings.audio_pairings.contains_key(&active.device.name)
+            }),
+            scaling: video.scaling_mode,
+            aspect: video.aspect_override,
+            allow_compressed_modes: self.settings.allow_compressed_modes,
+            refresh_ceiling_hz: self.settings.display_refresh_hz,
+            volume_percent: (self.audio_control.volume() * 100.0).round() as u32,
+            is_muted: self.audio_control.is_muted(),
+            av_offset_ms: self.audio_control.av_offset_ms(),
+            show_stats: self.show_stats,
+        }
+    }
+
+    /// Carries out one click in the settings panel.
+    pub(crate) fn apply_panel_action(&mut self, action: PanelAction, cx: &mut Context<Self>) {
+        match action {
+            PanelAction::SelectDevice(unique_id) => self.select_device(&unique_id, cx),
+            PanelAction::RefreshDevices => self.refresh_devices(cx),
+            PanelAction::SelectMode(Some(index)) => self.select_mode(index, cx),
+            PanelAction::SelectMode(None) => self.use_automatic_mode(cx),
+            PanelAction::SelectAudioInput(name) => self.select_audio_input(name, cx),
+            PanelAction::SetScaling(mode) => self.set_scaling(mode, cx),
+            PanelAction::SetAspect(aspect) => self.set_aspect(aspect, cx),
+            PanelAction::ToggleCompressedModes => self.toggle_compressed_modes(cx),
+            PanelAction::SetRefreshCeiling(hz) => self.set_refresh_ceiling(hz, cx),
+            PanelAction::ToggleMute => self.toggle_mute_now(cx),
+            PanelAction::ChangeVolume(step) => self.change_volume(step.clamp(-1.0, 1.0), cx),
+            PanelAction::ChangeAvOffset(step_ms) => self.change_av_offset(step_ms, cx),
+            PanelAction::ToggleStats => {
+                self.show_stats = !self.show_stats;
+                self.save_view_settings(cx);
+            }
+            PanelAction::Close => self.open_panel = None,
+        }
+        cx.notify();
+    }
+
+    /// Switches capture to the device with `unique_id`.
+    pub(super) fn select_device(&mut self, unique_id: &str, cx: &mut Context<Self>) {
+        let already_active =
+            self.active.as_ref().is_some_and(|active| active.device.unique_id == unique_id);
+        if self.is_starting || already_active {
+            return;
+        }
+        let Some(device) =
+            self.devices.iter().find(|device| device.unique_id == unique_id).cloned()
+        else {
+            self.show_status("That device is no longer connected");
+            return;
+        };
+        self.show_status(&format!("Switching to {}", device.name));
+        self.start_device(device, None, cx);
+    }
+
+    /// Locks the mode at `index` of the active device's list and remembers it for this model.
+    pub(super) fn select_mode(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(active) = self.active.as_ref() else { return };
+        if self.is_starting {
+            return;
+        }
+        let Some(mode) = active.modes.get(index).cloned() else { return };
+        // Use the fastest rate of that mode; the user can tell from the stats.
+        let Some(frame_rate) =
+            mode.frame_rate_ranges.iter().copied().max_by(|a, b| a.max_fps.total_cmp(&b.max_fps))
+        else {
+            return;
+        };
+        let choice = ModeChoice { mode, frame_rate };
+        self.settings.saved_modes.insert(
+            active.device.model_id.clone(),
+            SavedModeSetting {
+                width: choice.mode.width,
+                height: choice.mode.height,
+                pixel_format: choice.mode.pixel_format.as_text(),
+                fps: choice.requested_fps(),
+            },
+        );
+        self.settings.save();
+        self.show_status(&format!("Mode: {}", choice.mode));
+        self.restart_active(Some(choice), cx);
+    }
+
+    /// Forgets the hand-picked mode so negotiation chooses again.
+    pub(super) fn use_automatic_mode(&mut self, cx: &mut Context<Self>) {
+        let Some(model_id) = self.active.as_ref().map(|active| active.device.model_id.clone())
+        else {
+            return;
+        };
+        self.settings.saved_modes.remove(&model_id);
+        self.settings.save();
+        self.show_status("Mode: automatic");
+        self.restart_active(None, cx);
+    }
+
+    /// Uses `input_name` for audio, or goes back to matching by name when it is `None`.
+    pub(super) fn select_audio_input(
+        &mut self,
+        input_name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = self.active.as_ref() else { return };
+        if let Some(name) = &input_name {
+            self.settings.audio_pairings.insert(active.device.name.clone(), name.clone());
+            self.show_status(&format!("Audio input: {name}"));
+        } else {
+            self.settings.audio_pairings.remove(&active.device.name);
+            self.show_status("Audio input: automatic");
+        }
+        self.settings.save();
+        self.restart_audio(input_name, cx);
+    }
+
+    fn set_scaling(&mut self, mode: display_geometry::ScalingMode, cx: &mut Context<Self>) {
+        self.video_view.update(cx, |video, cx| {
+            video.scaling_mode = mode;
+            cx.notify();
+        });
+        self.save_view_settings(cx);
+    }
+
+    fn set_aspect(&mut self, aspect: display_geometry::AspectOverride, cx: &mut Context<Self>) {
+        self.video_view.update(cx, |video, cx| {
+            video.aspect_override = aspect;
+            cx.notify();
+        });
+        self.save_view_settings(cx);
+    }
+
+    /// Both negotiation settings only matter when a mode is chosen, so the
+    /// active device restarts to apply them (a hand-picked mode still wins).
+    fn toggle_compressed_modes(&mut self, cx: &mut Context<Self>) {
+        self.settings.allow_compressed_modes = !self.settings.allow_compressed_modes;
+        self.settings.save();
+        self.restart_active_if_automatic(cx);
+    }
+
+    fn set_refresh_ceiling(&mut self, hz: f64, cx: &mut Context<Self>) {
+        if (self.settings.display_refresh_hz - hz).abs() < f64::EPSILON {
+            return;
+        }
+        self.settings.display_refresh_hz = hz;
+        self.settings.save();
+        self.restart_active_if_automatic(cx);
+    }
+
+    fn restart_active_if_automatic(&mut self, cx: &mut Context<Self>) {
+        let has_saved_mode = self
+            .active
+            .as_ref()
+            .is_some_and(|active| self.settings.saved_modes.contains_key(&active.device.model_id));
+        if !has_saved_mode && !self.is_starting {
+            self.restart_active(None, cx);
+        }
+    }
+
+    fn toggle_mute_now(&mut self, cx: &mut Context<Self>) {
+        let is_muted = !self.audio_control.is_muted();
+        self.audio_control.set_muted(is_muted);
+        self.save_view_settings(cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use capture_macos::FAKE_DEVICE_ID;
+    use display_geometry::{AspectOverride, ScalingMode};
+    use fake_capture::Scenario;
+    use gpui::{TestAppContext, WindowHandle};
+
+    use super::*;
+    use crate::player_view::OpenPanel;
+    use crate::settings::Settings;
+
+    /// Opens a view on the fake devices, silent, saving to a temporary file.
+    fn open_view(cx: &mut TestAppContext, name: &str) -> (WindowHandle<PlayerView>, PathBuf) {
+        let path =
+            std::env::temp_dir().join(format!("portacap-{}-{name}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let settings = Settings {
+            file: Some(path.clone()),
+            volume: 0.0,
+            is_muted: true,
+            ..Settings::default()
+        };
+        let window = cx
+            .add_window(|window, cx| PlayerView::new(settings, Some(Scenario::Normal), window, cx));
+        cx.run_until_parked();
+        (window, path)
+    }
+
+    fn click(window: WindowHandle<PlayerView>, cx: &mut TestAppContext, action: PanelAction) {
+        window.update(cx, |view, _, cx| view.apply_panel_action(action, cx)).expect("view alive");
+        cx.run_until_parked();
+    }
+
+    fn read<R>(
+        window: WindowHandle<PlayerView>,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&PlayerView, &Context<PlayerView>) -> R,
+    ) -> R {
+        window.update(cx, |view, _, cx| f(view, cx)).expect("view alive")
+    }
+
+    #[gpui::test]
+    fn panel_lists_devices_and_switches_between_them(cx: &mut TestAppContext) {
+        let (window, path) = open_view(cx, "devices");
+        let data = read(window, cx, PlayerView::panel_data);
+        assert_eq!(data.devices.len(), 2, "both fake devices are listed");
+        assert_eq!(data.active_device_id.as_deref(), Some(FAKE_DEVICE_ID));
+
+        let second_id = data.devices[1].unique_id.clone();
+        click(window, cx, PanelAction::SelectDevice(second_id.clone()));
+        let (active_id, last_id) = read(window, cx, |view, _| {
+            (
+                view.active.as_ref().map(|active| active.device.unique_id.clone()),
+                view.settings.last_device_id.clone(),
+            )
+        });
+        assert_eq!(active_id.as_deref(), Some(second_id.as_str()));
+        assert_eq!(last_id.as_deref(), Some(second_id.as_str()));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn panel_locks_and_releases_a_video_mode(cx: &mut TestAppContext) {
+        let (window, path) = open_view(cx, "modes");
+        let data = read(window, cx, PlayerView::panel_data);
+        assert!(data.modes.len() > 1, "the fake device offers several modes");
+        assert!(!data.has_saved_mode);
+
+        let other_index = (data.active_mode_index.unwrap_or(0) + 1) % data.modes.len();
+        click(window, cx, PanelAction::SelectMode(Some(other_index)));
+        let data = read(window, cx, PlayerView::panel_data);
+        assert!(data.has_saved_mode);
+        assert_eq!(data.active_mode_index, Some(other_index));
+
+        click(window, cx, PanelAction::SelectMode(None));
+        assert!(!read(window, cx, PlayerView::panel_data).has_saved_mode);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn panel_changes_are_saved_to_the_settings_file(cx: &mut TestAppContext) {
+        let (window, path) = open_view(cx, "saved");
+        click(window, cx, PanelAction::SetScaling(ScalingMode::Integer));
+        click(window, cx, PanelAction::SetAspect(AspectOverride::Standard));
+        click(window, cx, PanelAction::SetRefreshCeiling(60.0));
+        click(window, cx, PanelAction::ToggleCompressedModes);
+        click(window, cx, PanelAction::ChangeVolume(0.25));
+        click(window, cx, PanelAction::ChangeAvOffset(15));
+
+        let text = std::fs::read_to_string(&path).expect("settings were written");
+        let saved: Settings = serde_json::from_str(&text).expect("settings parse");
+        assert_eq!(saved.scaling_mode, "integer");
+        assert_eq!(saved.aspect_override, "4:3");
+        assert!((saved.display_refresh_hz - 60.0).abs() < f64::EPSILON);
+        assert!(!saved.allow_compressed_modes);
+        assert!((saved.volume - 0.25).abs() < 0.001);
+        assert_eq!(saved.av_offset_ms, 15);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn settings_panel_opens_closes_and_excludes_the_info_panel(cx: &mut TestAppContext) {
+        let (window, path) = open_view(cx, "panels");
+        window.update(cx, |view, _, _| view.toggle_panel(OpenPanel::Info)).expect("view alive");
+        window.update(cx, |view, _, _| view.toggle_panel(OpenPanel::Settings)).expect("view alive");
+        assert!(read(window, cx, |view, _| view.open_panel == Some(OpenPanel::Settings)));
+        click(window, cx, PanelAction::Close);
+        assert!(read(window, cx, |view, _| view.open_panel.is_none()));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn settings_panel_draws_with_every_section(cx: &mut TestAppContext) {
+        let (window, path) = open_view(cx, "draw");
+        click(window, cx, PanelAction::SelectDevice("dev.portacap.fake-device-b".into()));
+        window
+            .update(cx, |view, _, _| view.open_panel = Some(OpenPanel::Settings))
+            .expect("view alive");
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        // Drawing runs every `render` and builds each button; it panics on a bad layout.
+        visual.update(|window, cx| window.draw(cx).clear());
+        let drawn = read(window, cx, |view, _| view.open_panel == Some(OpenPanel::Settings));
+        assert!(drawn);
+        let _ = std::fs::remove_file(path);
+    }
+}

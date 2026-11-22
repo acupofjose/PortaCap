@@ -31,5 +31,8 @@ core-video.workspace = true
 core-foundation.workspace = true
 futures.workspace = true
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

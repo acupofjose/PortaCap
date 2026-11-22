@@ -42,6 +42,25 @@ without a Mac**. So:
 | M5 | Inferred source fps (✅ tested); MS2130 HID probe | ⚠️ probe not implemented (D-007) | ❌ |
 | M6 | Bundle, sign, TCC prompts | ✅ script | ❌ |
 
+## Settings panel
+
+Press `,` (or `⌘,`, or click "⚙ Settings") to open a click-driven panel: capture device, video
+mode (or automatic), audio input (or automatic), scaling, aspect, frame-rate ceiling, compressed
+modes, mute, volume, audio delay, stats. Choices save to `settings.json` at once. Code:
+`settings_panel.rs` (drawing) and `player_view/panel_actions.rs` (what clicks do).
+Built and lint-clean; **not yet clicked through** (no UI automation here). The fake device
+lists one device, so device switching needs two real capture devices to test.
+
+## Device testing log
+
+- 2026-11-22, MacBook Pro, no capture card connected. AVFoundation lists OBS Virtual Camera,
+  the built-in camera and an iPhone (Continuity Camera). Camera permission was still "not
+  determined" for the agent's process, so no real frames were captured. Fake-device runs pass
+  (release: 60.0 fps, 0 underruns). M1–M4 on real hardware: **not yet tested**.
+- To test without a capture card: run `cargo run -p portacap-app --release` from your own
+  Terminal, allow the camera prompt, then open the settings panel (`,`) and pick a camera.
+  The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.
+
 ## Known gaps
 
 - Cursor does not auto-hide in full screen (needs a GPUI cursor API check).

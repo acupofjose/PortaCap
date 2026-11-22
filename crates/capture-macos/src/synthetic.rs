@@ -37,6 +37,19 @@ pub fn fake_device() -> CaptureDevice {
     }
 }
 
+/// Two fake devices, so switching between devices can be tried without hardware.
+/// They behave the same; only the names and ids differ.
+pub fn fake_devices() -> Vec<CaptureDevice> {
+    let second = CaptureDevice {
+        unique_id: format!("{FAKE_DEVICE_ID}-b"),
+        model_id: "PortaCap Test Pattern B".into(),
+        name: "Second Test Pattern (no hardware)".into(),
+        manufacturer: "PortaCap".into(),
+        usb_ids: None,
+    };
+    vec![fake_device(), second]
+}
+
 /// Modes the fake device offers, shaped like a USB 3 capture stick.
 pub fn fake_device_modes() -> Vec<VideoMode> {
     let fixed = |fps: f64| {
