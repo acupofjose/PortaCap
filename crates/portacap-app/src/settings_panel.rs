@@ -215,13 +215,21 @@ fn automatic_mode_label(data: &PanelData) -> String {
     }
 }
 
+/// Label of the "Automatic" audio input row. Names the input automatic matching found, if any.
+fn automatic_audio_label(data: &PanelData) -> String {
+    match data.active_audio_input.as_deref() {
+        Some(name) if !data.is_audio_input_pinned => format!("Automatic: now using {name}"),
+        _ => "Automatic (match the video device)".to_string(),
+    }
+}
+
 fn audio_input_section(data: &PanelData, cx: &mut Context<PlayerView>) -> AnyElement {
     if data.audio_inputs.is_empty() {
         return section("Audio input", vec![note("The test pattern plays its own test tone.")]);
     }
     let mut rows = vec![button(
         ("settings-audio-auto", 0),
-        "Automatic (match the video device)",
+        &automatic_audio_label(data),
         !data.is_audio_input_pinned,
         PanelAction::SelectAudioInput(None),
         cx,
@@ -413,5 +421,17 @@ mod tests {
         let generic = "Automatic (best mode PortaCap can find)";
         assert_eq!(automatic_mode_label(&panel_data(true, Some(1))), generic);
         assert_eq!(automatic_mode_label(&panel_data(false, None)), generic);
+    }
+
+    #[test]
+    fn automatic_audio_row_names_the_matched_input() {
+        let mut data = panel_data(false, Some(0));
+        data.active_audio_input = Some("USB2 Digital Audio".to_string());
+        assert_eq!(automatic_audio_label(&data), "Automatic: now using USB2 Digital Audio");
+        data.is_audio_input_pinned = true;
+        assert_eq!(automatic_audio_label(&data), "Automatic (match the video device)");
+        data.is_audio_input_pinned = false;
+        data.active_audio_input = None;
+        assert_eq!(automatic_audio_label(&data), "Automatic (match the video device)");
     }
 }
