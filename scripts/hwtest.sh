@@ -54,8 +54,11 @@ if [ "$step" = "tcc" ]; then
     tccutil reset Camera dev.portacap.PortaCap || true
     tccutil reset Microphone dev.portacap.PortaCap || true
     : > "$log"
+    # `open --env NAME` without a value passes an empty value, which silences the logs, so
+    # every variable is given explicitly as NAME=value.
     open -n -W --stdout "$repo_root/$log" --stderr "$repo_root/$log" \
-        --env RUST_LOG --env PORTACAP_LOG_STATS --env PORTACAP_SETTINGS_PATH \
+        --env "RUST_LOG=$RUST_LOG" --env "PORTACAP_LOG_STATS=$PORTACAP_LOG_STATS" \
+        --env "PORTACAP_SETTINGS_PATH=$PORTACAP_SETTINGS_PATH" \
         target/bundle/PortaCap.app
 else
     cargo run --release -p portacap-app 2>&1 | tee "$log"

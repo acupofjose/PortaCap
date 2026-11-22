@@ -59,14 +59,14 @@ func drawIcon(pixelSize: Int) -> CGImage {
     let showsDetail = pixelSize >= 64
     let showsFineDetail = pixelSize >= 128
 
-    // Body 824 wide, plus feet below it. Together centred in the 1024 canvas.
-    let bodyRect = CGRect(x: 100, y: 190, width: 824, height: 680)
-    let bodyPath = roundedPath(bodyRect, radius: 150)
+    // Body 920 wide and 800 tall, centred in the 1024 canvas with a thin margin for the shadow.
+    let bodyRect = CGRect(x: 52, y: 112, width: 920, height: 800)
+    let bodyPath = roundedPath(bodyRect, radius: 170)
 
-    drawFeet(context, bodyRect: bodyRect, showsDetail: showsDetail, scale: scale)
     drawBody(context, bodyRect: bodyRect, bodyPath: bodyPath, scale: scale)
 
-    let screenRect = CGRect(x: 150, y: 250, width: 650, height: 560)
+    // The glass fills nearly the whole body; only a slim strip on the right holds the controls.
+    let screenRect = CGRect(x: 96, y: 156, width: 740, height: 712)
     drawScreen(
         context, screenRect: screenRect, showsDetail: showsDetail,
         showsFineDetail: showsFineDetail, scale: scale)
@@ -75,21 +75,6 @@ func drawIcon(pixelSize: Int) -> CGImage {
         drawControls(context, bodyRect: bodyRect, showsFineDetail: showsFineDetail)
     }
     return context.makeImage()!
-}
-
-func drawFeet(_ context: CGContext, bodyRect: CGRect, showsDetail: Bool, scale: CGFloat) {
-    let footColor = color(0.10, 0.11, 0.13)
-    for footX in [bodyRect.minX + 120, bodyRect.maxX - 120 - 140] {
-        let footPath = roundedPath(CGRect(x: footX, y: 140, width: 140, height: 70), radius: 28)
-        context.saveGState()
-        context.setShadow(
-            offset: CGSize(width: 0, height: -14 * scale), blur: 24 * scale,
-            color: color(0, 0, 0, 0.45))
-        context.setFillColor(footColor)
-        context.addPath(footPath)
-        context.fillPath()
-        context.restoreGState()
-    }
 }
 
 func drawBody(_ context: CGContext, bodyRect: CGRect, bodyPath: CGPath, scale: CGFloat) {
@@ -118,7 +103,7 @@ func drawBody(_ context: CGContext, bodyRect: CGRect, bodyPath: CGPath, scale: C
     context.clip()
     context.setStrokeColor(color(1, 1, 1, 0.22))
     context.setLineWidth(8)
-    context.addPath(roundedPath(bodyRect.insetBy(dx: 4, dy: 4), radius: 146))
+    context.addPath(roundedPath(bodyRect.insetBy(dx: 4, dy: 4), radius: 166))
     context.strokePath()
     context.restoreGState()
 }
@@ -128,14 +113,14 @@ func drawScreen(
     scale: CGFloat
 ) {
     // Recessed bezel around the glass.
-    let recessRect = screenRect.insetBy(dx: -22, dy: -22)
+    let recessRect = screenRect.insetBy(dx: -16, dy: -16)
     fillLinear(
-        context, path: roundedPath(recessRect, radius: 170),
+        context, path: roundedPath(recessRect, radius: 146),
         stops: [(0, color(0.03, 0.03, 0.04)), (1, color(0.12, 0.13, 0.15))],
         from: CGPoint(x: 0, y: recessRect.minY), to: CGPoint(x: 0, y: recessRect.maxY))
 
     // Phosphor glow spilling onto the bezel.
-    let glassPath = roundedPath(screenRect, radius: 150)
+    let glassPath = roundedPath(screenRect, radius: 130)
     context.saveGState()
     context.setShadow(offset: .zero, blur: 40 * scale, color: color(0.2, 1.0, 0.8, 0.55))
     context.setFillColor(color(0.1, 0.5, 0.45))
@@ -154,7 +139,7 @@ func drawScreen(
             (0, color(0.62, 1.00, 0.88)), (0.35, color(0.25, 0.85, 0.72)),
             (0.7, color(0.07, 0.42, 0.40)), (1, color(0.01, 0.10, 0.11)),
         ]),
-        startCenter: center, startRadius: 0, endCenter: center, endRadius: 400, options: [
+        startCenter: center, startRadius: 0, endCenter: center, endRadius: 480, options: [
             .drawsAfterEndLocation
         ])
 
@@ -188,7 +173,7 @@ func drawReflection(_ context: CGContext, screenRect: CGRect) {
     band.closeSubpath()
     context.saveGState()
     // Following the glass outline (slightly inset) makes the highlight curve with the corner.
-    context.addPath(roundedPath(screenRect.insetBy(dx: 18, dy: 18), radius: 132))
+    context.addPath(roundedPath(screenRect.insetBy(dx: 18, dy: 18), radius: 112))
     context.clip()
     context.addPath(band)
     context.clip()
@@ -200,11 +185,11 @@ func drawReflection(_ context: CGContext, screenRect: CGRect) {
 }
 
 func drawControls(_ context: CGContext, bodyRect: CGRect, showsFineDetail: Bool) {
-    let columnX = (bodyRect.maxX + 800) / 2 - 2
+    let columnX = (bodyRect.maxX + 836) / 2
 
     // Two knobs.
-    for knobY in [CGFloat(720), CGFloat(610)] {
-        let knobRect = CGRect(x: columnX - 36, y: knobY - 36, width: 72, height: 72)
+    for knobY in [CGFloat(770), CGFloat(680)] {
+        let knobRect = CGRect(x: columnX - 30, y: knobY - 30, width: 60, height: 60)
         context.saveGState()
         context.setShadow(offset: CGSize(width: 0, height: -4), blur: 8, color: color(0, 0, 0, 0.6))
         context.setFillColor(color(0.2, 0.21, 0.24))
@@ -213,12 +198,12 @@ func drawControls(_ context: CGContext, bodyRect: CGRect, showsFineDetail: Bool)
         context.drawRadialGradient(
             gradient([(0, color(0.62, 0.64, 0.68)), (1, color(0.16, 0.17, 0.20))]),
             startCenter: CGPoint(x: knobRect.midX - 8, y: knobRect.midY + 10), startRadius: 0,
-            endCenter: CGPoint(x: knobRect.midX, y: knobRect.midY), endRadius: 40,
+            endCenter: CGPoint(x: knobRect.midX, y: knobRect.midY), endRadius: 34,
             options: [])
         context.setStrokeColor(color(0.05, 0.05, 0.06))
         context.setLineWidth(5)
         context.move(to: CGPoint(x: knobRect.midX, y: knobRect.midY))
-        context.addLine(to: CGPoint(x: knobRect.midX + 18, y: knobRect.midY + 18))
+        context.addLine(to: CGPoint(x: knobRect.midX + 15, y: knobRect.midY + 15))
         context.strokePath()
     }
 
@@ -226,8 +211,8 @@ func drawControls(_ context: CGContext, bodyRect: CGRect, showsFineDetail: Bool)
     guard showsFineDetail else { return }
     context.setFillColor(color(0.03, 0.03, 0.04, 0.85))
     for slotIndex in 0..<5 {
-        let slotY = 330 + CGFloat(slotIndex) * 32
-        context.addPath(roundedPath(CGRect(x: columnX - 34, y: slotY, width: 68, height: 14), radius: 7))
+        let slotY = 230 + CGFloat(slotIndex) * 30
+        context.addPath(roundedPath(CGRect(x: columnX - 28, y: slotY, width: 56, height: 12), radius: 6))
         context.fillPath()
     }
 }
