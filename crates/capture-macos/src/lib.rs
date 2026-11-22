@@ -21,6 +21,7 @@
 // an upgrade that marks a method safe does not break the build.
 #![allow(unused_unsafe)]
 
+mod app_name;
 mod apple_strings;
 mod discovery;
 mod ffi;
@@ -37,6 +38,7 @@ use std::sync::{Arc, Mutex};
 
 use capture_core::{CadenceTracker, FrameMailbox, FrameSample};
 
+pub use app_name::set_process_name;
 pub use discovery::{find_video_device_modes, list_video_devices};
 pub use hotplug::HotplugWatcher;
 pub use permissions::{

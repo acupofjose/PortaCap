@@ -29,6 +29,8 @@ fn main() {
     };
 
     init_logging();
+    // Show "PortaCap", not the executable name "portacap", in the menu bar of unbundled runs.
+    capture_macos::set_process_name("PortaCap");
     let settings = settings::Settings::load();
     let fake_scenario = std::env::var("PORTACAP_FAKE")
         .ok()
