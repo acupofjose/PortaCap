@@ -156,7 +156,9 @@ def check_fullscreen(events):
     ]
     return [
         rule("enter -> pointer hides -> pointer returns -> leave", in_order(relevant, order), " ".join(f'{e["event"]}:{e.get("state")}' for e in relevant)),
-        rule("pointer hid 2-8 s after entering (still mouse)", delay is not None and 1.8 <= delay <= 8.0, f"{delay:.1f} s" if delay is not None else "never"),
+        # The app hides the pointer 2 s after the last mouse move, and the mouse may already have
+        # been still before full screen began, so the first hide can come right after entering.
+        rule("pointer hid within 8 s of entering (still mouse)", delay is not None and 0.0 <= delay <= 8.0, f"{delay:.1f} s" if delay is not None else "never"),
     ]
 
 

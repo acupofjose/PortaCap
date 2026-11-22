@@ -73,8 +73,12 @@ class StepTests(unittest.TestCase):
         lines = [line(1, "fullscreen", state="enter"), line(3.1, "pointer", state="hidden"),
                  line(8, "pointer", state="shown"), line(9, "fullscreen", state="leave")]
         self.assertTrue(all(run("fullscreen", lines).values()))
-        too_fast = [lines[0], line(1.2, "pointer", state="hidden")] + lines[2:]
-        self.assertFalse(all(run("fullscreen", too_fast).values()))
+        # The mouse may have been still before full screen began, so a quick first hide is fine.
+        quick = [lines[0], line(0.8, "pointer", state="hidden")] + lines[2:]
+        self.assertTrue(all(run("fullscreen", quick).values()))
+        too_slow = [lines[0], line(12, "pointer", state="hidden"), line(13, "pointer", state="shown"),
+                    line(14, "fullscreen", state="leave")]
+        self.assertFalse(all(run("fullscreen", too_slow).values()))
 
     def test_drift_detects_a_creeping_audio_buffer(self):
         steady = [started(0)] + [stats(2 * i, buffer=30.0) for i in range(1, 320)]
