@@ -54,7 +54,7 @@ func draw(_ text: String, size: CGFloat, weight: NSFont.Weight, alpha: CGFloat, 
 }
 
 draw("PortaCap", size: 150, weight: .bold, alpha: 1, at: CGPoint(x: 460, y: 200))
-draw("Play your game console on your Mac", size: 52, weight: .regular, alpha: 0.78,
+draw("Media Capture on Mac", size: 52, weight: .regular, alpha: 0.78,
     at: CGPoint(x: 466, y: 130))
 
 let image = context.makeImage()!
