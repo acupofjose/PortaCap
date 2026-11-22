@@ -8,7 +8,7 @@
     <string>PortaCap</string>
     <!-- Keep this stable: macOS stores camera/microphone grants per bundle id. -->
     <key>CFBundleIdentifier</key>
-    <string>dev.portacap.PortaCap</string>
+    <string>com.acupofjose.portacap</string>
     <key>CFBundleExecutable</key>
     <string>portacap</string>
     <!-- Icon file name without extension; the file is copied into Resources by bundle.sh. -->

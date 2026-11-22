@@ -48,7 +48,7 @@ To share the app with other Macs, sign with a Developer ID identity and notarize
 
 macOS asks for **camera** and **microphone** access on first launch: that is how macOS lets
 apps read capture devices. To see the prompt again:
-`tccutil reset Camera dev.portacap.PortaCap && tccutil reset Microphone dev.portacap.PortaCap`.
+`tccutil reset Camera com.acupofjose.portacap && tccutil reset Microphone com.acupofjose.portacap`.
 
 ## Shortcuts
 

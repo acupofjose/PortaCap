@@ -159,7 +159,7 @@ app without the camera string), `LSMinimumSystemVersion` 14.0, stable bundle id.
 runtime with `com.apple.security.device.camera` and `.audio-input` entitlements. Ad-hoc sign
 for local use; Developer ID + notarization to share. Test the *bundled* app: a `cargo run`
 binary inherits the terminal's camera permission and hides TCC bugs.
-`tccutil reset Camera dev.portacap.PortaCap` resets the prompt.
+`tccutil reset Camera com.acupofjose.portacap` resets the prompt.
 
 ## 12. Milestones
 

@@ -51,8 +51,8 @@ if [ "$step" = "tcc" ]; then
     # Test the signed bundle the way a user meets it: first launch, fresh permissions.
     cargo build --release -p portacap-app
     packaging/macos/bundle.sh target/release/portacap target/bundle
-    tccutil reset Camera dev.portacap.PortaCap || true
-    tccutil reset Microphone dev.portacap.PortaCap || true
+    tccutil reset Camera com.acupofjose.portacap || true
+    tccutil reset Microphone com.acupofjose.portacap || true
     : > "$log"
     # `open --env NAME` without a value passes an empty value, which silences the logs, so
     # every variable is given explicitly as NAME=value.

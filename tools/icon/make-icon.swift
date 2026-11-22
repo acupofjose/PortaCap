@@ -59,14 +59,14 @@ func drawIcon(pixelSize: Int) -> CGImage {
     let showsDetail = pixelSize >= 64
     let showsFineDetail = pixelSize >= 128
 
-    // Body 920 wide and 800 tall, centred in the 1024 canvas with a thin margin for the shadow.
-    let bodyRect = CGRect(x: 52, y: 112, width: 920, height: 800)
-    let bodyPath = roundedPath(bodyRect, radius: 170)
+    // Body 964 wide and 840 tall, centred in the 1024 canvas with a thin margin for the shadow.
+    let bodyRect = CGRect(x: 30, y: 92, width: 964, height: 840)
+    let bodyPath = roundedPath(bodyRect, radius: 180)
 
     drawBody(context, bodyRect: bodyRect, bodyPath: bodyPath, scale: scale)
 
     // The glass fills nearly the whole body; only a slim strip on the right holds the controls.
-    let screenRect = CGRect(x: 96, y: 156, width: 740, height: 712)
+    let screenRect = CGRect(x: 72, y: 134, width: 790, height: 756)
     drawScreen(
         context, screenRect: screenRect, showsDetail: showsDetail,
         showsFineDetail: showsFineDetail, scale: scale)
@@ -103,7 +103,7 @@ func drawBody(_ context: CGContext, bodyRect: CGRect, bodyPath: CGPath, scale: C
     context.clip()
     context.setStrokeColor(color(1, 1, 1, 0.22))
     context.setLineWidth(8)
-    context.addPath(roundedPath(bodyRect.insetBy(dx: 4, dy: 4), radius: 166))
+    context.addPath(roundedPath(bodyRect.insetBy(dx: 4, dy: 4), radius: 176))
     context.strokePath()
     context.restoreGState()
 }
@@ -185,10 +185,10 @@ func drawReflection(_ context: CGContext, screenRect: CGRect) {
 }
 
 func drawControls(_ context: CGContext, bodyRect: CGRect, showsFineDetail: Bool) {
-    let columnX = (bodyRect.maxX + 836) / 2
+    let columnX = (bodyRect.maxX + 862) / 2
 
     // Two knobs.
-    for knobY in [CGFloat(770), CGFloat(680)] {
+    for knobY in [CGFloat(800), CGFloat(705)] {
         let knobRect = CGRect(x: columnX - 30, y: knobY - 30, width: 60, height: 60)
         context.saveGState()
         context.setShadow(offset: CGSize(width: 0, height: -4), blur: 8, color: color(0, 0, 0, 0.6))
@@ -211,7 +211,7 @@ func drawControls(_ context: CGContext, bodyRect: CGRect, showsFineDetail: Bool)
     guard showsFineDetail else { return }
     context.setFillColor(color(0.03, 0.03, 0.04, 0.85))
     for slotIndex in 0..<5 {
-        let slotY = 230 + CGFloat(slotIndex) * 30
+        let slotY = 235 + CGFloat(slotIndex) * 30
         context.addPath(roundedPath(CGRect(x: columnX - 28, y: slotY, width: 56, height: 12), radius: 6))
         context.fillPath()
     }
