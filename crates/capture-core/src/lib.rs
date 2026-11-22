@@ -12,6 +12,7 @@ pub mod fourcc;
 pub mod mailbox;
 pub mod negotiation;
 pub mod signal_info;
+pub mod usb_link;
 pub mod video_mode;
 
 pub use cadence::{CadenceSnapshot, CadenceTracker, FrameSample, monotonic_micros};
@@ -24,4 +25,5 @@ pub use negotiation::{
     compare_requested_and_active, looks_like_usb2_link,
 };
 pub use signal_info::{Confidence, SignalPresence, SignalReport, VendorTiming};
+pub use usb_link::{UsbLocation, UsbSpeed};
 pub use video_mode::{FrameDuration, FrameRateRange, VideoMode};

@@ -31,6 +31,7 @@ mod pixel_buffer;
 mod sample_delegate;
 mod session;
 mod synthetic;
+mod usb_speed;
 
 use std::sync::{Arc, Mutex};
 
@@ -46,6 +47,7 @@ pub use session::{CaptureRequest, RunningCapture, StartReport, start_capture};
 pub use synthetic::{
     FAKE_DEVICE_ID, fake_device, fake_device_modes, fake_devices, start_fake_capture,
 };
+pub use usb_speed::read_usb_speed;
 
 /// One captured frame, ready to draw.
 #[derive(Debug, Clone)]

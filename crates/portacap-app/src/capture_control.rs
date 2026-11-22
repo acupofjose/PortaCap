@@ -5,7 +5,8 @@
 use audio_core::{AudioQuirk, find_matching_audio_device};
 use audio_passthrough::{AudioPassthrough, AudioSource, PassthroughControl};
 use capture_core::{
-    CaptureDevice, ModeChoice, NegotiationPreferences, VideoMode, choose_mode, looks_like_usb2_link,
+    CaptureDevice, ModeChoice, NegotiationPreferences, UsbLocation, UsbSpeed, VideoMode,
+    choose_mode, looks_like_usb2_link,
 };
 use capture_macos::{CaptureRequest, CaptureSinks, RunningCapture, StartReport};
 use fake_capture::Scenario;
@@ -20,7 +21,10 @@ pub struct ActiveCapture {
     pub choice: ModeChoice,
     /// What it did.
     pub report: StartReport,
-    /// True if the mode list looks like a USB 2 link.
+    /// USB link speed read from the system, when the device is a USB one we can find.
+    pub usb_speed: Option<UsbSpeed>,
+    /// True if the link is USB 2 or slower: from the real speed when known, else guessed
+    /// from the mode list.
     pub looks_like_usb2: bool,
     /// Audio for this device.
     pub audio: AudioState,
@@ -94,6 +98,7 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
     }
     .map_err(|error| error.to_string())?;
 
+    let usb_speed = if plan.fake_scenario.is_some() { None } else { read_usb_speed(&plan.device) };
     let audio = start_audio(
         &plan.device,
         plan.fake_scenario.is_some(),
@@ -101,7 +106,9 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
         plan.audio_control,
     );
     Ok(ActiveCapture {
-        looks_like_usb2: looks_like_usb2_link(&modes),
+        looks_like_usb2: usb_speed
+            .map_or_else(|| looks_like_usb2_link(&modes), UsbSpeed::is_usb2_or_slower),
+        usb_speed,
         device: plan.device,
         modes,
         choice,
@@ -109,6 +116,14 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
         audio,
         _capture: capture,
     })
+}
+
+/// Reads the USB link speed of `device`, if it is a USB camera the registry knows.
+fn read_usb_speed(device: &CaptureDevice) -> Option<UsbSpeed> {
+    let location = UsbLocation::from_unique_id(&device.unique_id)?;
+    let speed = capture_macos::read_usb_speed(location);
+    tracing::info!(device = %device.name, ?speed, "USB link speed");
+    speed
 }
 
 /// Finds and starts the audio input for `device`. `preferred_input` (a

@@ -15,8 +15,8 @@ use fake_capture::Scenario;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FocusHandle, IntoElement, Render, Window, div,
-    prelude::*,
+    AnyElement, ClickEvent, Context, CursorStyle, Entity, FocusHandle, IntoElement, MouseMoveEvent,
+    Render, Window, div, prelude::*,
 };
 
 use crate::actions::{self, PLAYER_CONTEXT};
@@ -31,6 +31,8 @@ mod panel_actions;
 
 /// How often overlays and the "no picture" check refresh.
 const OVERLAY_REFRESH: Duration = Duration::from_millis(250);
+/// In full screen, the mouse pointer hides after this long without moving.
+const CURSOR_HIDE_DELAY: Duration = Duration::from_secs(2);
 /// How long a status toast stays up.
 const STATUS_DURATION: Duration = Duration::from_secs(2);
 /// Volume change per key press.
@@ -79,6 +81,8 @@ pub struct PlayerView {
     show_stats: bool,
     /// The big panel on screen, if any. Only one at a time.
     open_panel: Option<OpenPanel>,
+    /// When the mouse last moved over the window, for hiding the pointer in full screen.
+    last_mouse_move: Instant,
     smoke_test_deadline: Option<Instant>,
     _hotplug: Option<HotplugWatcher>,
 }
@@ -140,6 +144,7 @@ impl PlayerView {
             dropped_frames_baseline: 0,
             status: None,
             open_panel: None,
+            last_mouse_move: Instant::now(),
             smoke_test_deadline,
             _hotplug: Some(hotplug),
         };
@@ -601,6 +606,9 @@ impl PlayerView {
         if let NegotiationOutcome::Substituted { requested, actual } = &active.report.outcome {
             device_lines.push(format!("asked for {requested}, got {actual}"));
         }
+        if let Some(speed) = active.usb_speed {
+            device_lines.push(format!("USB link: {}", speed.label()));
+        }
         if active.looks_like_usb2 {
             device_lines.push(help_text::USB2_WARNING.to_string());
         }
@@ -675,7 +683,7 @@ impl PlayerView {
 }
 
 impl Render for PlayerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let report = self.signal_report();
         let stats = self.show_stats.then(|| overlays::stats_panel(self.stats_lines()));
         let info = (self.open_panel == Some(OpenPanel::Info))
@@ -687,6 +695,9 @@ impl Render for PlayerView {
             settings_panel::render(&data, cx)
         });
         let settings_button = self.settings_button(cx);
+        let is_cursor_hidden = window.is_fullscreen()
+            && self.open_panel.is_none()
+            && self.last_mouse_move.elapsed() > CURSOR_HIDE_DELAY;
 
         div()
             .key_context(PLAYER_CONTEXT)
@@ -707,6 +718,15 @@ impl Render for PlayerView {
             .on_action(cx.listener(Self::audio_later))
             .on_action(cx.listener(Self::audio_earlier))
             .on_action(cx.listener(Self::next_audio_input))
+            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
+                // Only redraw when the pointer comes back from hiding.
+                let was_idle = this.last_mouse_move.elapsed() > CURSOR_HIDE_DELAY;
+                this.last_mouse_move = Instant::now();
+                if was_idle {
+                    cx.notify();
+                }
+            }))
+            .when(is_cursor_hidden, |root| root.cursor(CursorStyle::None))
             .size_full()
             .relative()
             .bg(gpui::black())

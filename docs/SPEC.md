@@ -184,7 +184,7 @@ Acceptance criteria and progress: `STATUS.md`.
 - Upstream may push `CVPixelBuffer` support out of GPUI's scope → keep an eye on Zed
   discussion #64849.
 - Devices that ignore the frame-rate lock → measure and report.
-- Open: USB link speed via IOKit? `hidapi` on the MS2130 while AVFoundation holds the video
+- Resolved: USB link speed is read via IOKit. Open: `hidapi` on the MS2130 while AVFoundation holds the video
   interface? Does GPUI keep 60 Hz presentation on ProMotion with frame-driven redraws?
 
 ## Sources

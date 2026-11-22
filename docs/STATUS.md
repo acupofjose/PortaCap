@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-22, first implementation.
+Last updated: 2026-11-22, first hardware tests.
 
 ## How this code was written
 
@@ -34,13 +34,13 @@ without a Mac**. So:
 
 | # | Milestone | Code | Verified on hardware |
 |---|---|---|---|
-| M0 | GPUI `surface()` shows synthetic NV12 at 60 fps | ✅ fake device | ❌ |
-| M1 | Discovery, format table, hot-plug | ✅ | ❌ |
-| M2 | Live video, mode lock, substitution report, unplug/replug | ✅ | ❌ |
-| M3 | Audio passthrough, drift correction, MS2109 fix, mute/volume | ✅ (logic tested) | ❌ |
-| M4 | Scaling modes, full screen, HDCP help, saved settings | ✅ | ❌ |
-| M5 | Inferred source fps (✅ tested); MS2130 HID probe | ⚠️ probe not implemented (D-007) | ❌ |
-| M6 | Bundle, sign, TCC prompts | ✅ script | ❌ |
+| M0 | GPUI `surface()` shows synthetic NV12 at 60 fps | ✅ fake device (release: 60.0 fps, 0 underruns) | ✅ real window on a MacBook Pro |
+| M1 | Discovery, format table, hot-plug | ✅ | ⚠️ discovery and format table seen with an MS2130 stick (345f:2133); hot-plug not tested |
+| M2 | Live video, mode lock, substitution report, unplug/replug | ✅ | ⚠️ live video `Exact` at 1080p NV12 and a mode lock work on the stick (user-confirmed); unplug/replug not tested |
+| M3 | Audio passthrough, drift correction, MS2109 fix, mute/volume | ✅ (logic tested) | ⚠️ audio passes through on the MS2130 (user-confirmed) after the USB2/USB3 name fix; drift over time, MS2109 fix, A/V sync not measured |
+| M4 | Scaling modes, full screen, HDCP help, saved settings, settings panel | ✅ | ⚠️ settings panel and menu bar seen; full screen, cursor hide and HDCP help not checked |
+| M5 | Inferred source fps (✅ tested); MS2130 HID probe | ⚠️ probe not implemented (D-007, on purpose); USB link speed from IOKit ✅ | ⚠️ USB speed read as USB 3 on the stick; HID probe not started |
+| M6 | Bundle, sign, TCC prompts | ✅ script | ⚠️ ad-hoc bundle builds, verifies and launches via LaunchServices; Developer ID signing, notarisation and the TCC prompt text not checked |
 
 ## Settings panel
 
@@ -53,20 +53,17 @@ lists one device, so device switching needs two real capture devices to test.
 
 ## Device testing log
 
-- 2026-11-22, MacBook Pro, no capture card connected. AVFoundation lists OBS Virtual Camera,
-  the built-in camera and an iPhone (Continuity Camera). Camera permission was still "not
-  determined" for the agent's process, so no real frames were captured. Fake-device runs pass
-  (release: 60.0 fps, 0 underruns). M1–M4 on real hardware: **not yet tested**.
+- 2026-11-22, MacBook Pro. First with no capture card: fake-device runs pass; camera permission was undecided for the agent's process, so no real frames from it. Then the user ran the app with an MS2130 stick (USB3 Video, 345f:2133, audio "USB2 Digital Audio"): video ran well (1080p NV12, `Exact`), audio initially failed because "USB3" and "USB2" were treated as different words (fixed). Also found and fixed: overlays drawn off screen, no menu bar.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings panel (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.
 
 ## Known gaps
 
-- Cursor does not auto-hide in full screen (needs a GPUI cursor API check).
+- The pointer hides after 2 s without movement in full screen (`CursorStyle::None`). Built, **not yet seen** in full screen.
 - Integer and 1:1 modes place the picture on whole pixels, but GPUI's surface sampler is
   linear, so pixels are not perfectly sharp.
-- USB link speed is guessed from the mode list, not read from IOKit (open question in spec).
+- USB link speed is read from IOKit for USB cameras (`capture-macos/src/usb_speed.rs`); the mode-list guess is only a fallback.
 - The fake device draws its test card on the CPU; in debug builds it may run below 60 fps.
   Use `--release` for timing checks.
 - ProMotion: frame-driven redraws are expected to keep presentation at the source rate; measure
