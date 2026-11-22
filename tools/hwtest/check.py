@@ -249,11 +249,12 @@ def check_tcc(events):
 
 
 def check_presentation(events):
+    # The last start is the mode in force at the end; the person may switch mode first.
     started = of_kind(events, "capture_started")
-    stats = stats_after(events, started[0]["t"]) if started else []
+    stats = stats_after(events, started[-1]["t"]) if started else []
     if len(stats) < 5:
         return [rule("enough stats lines", False, f"{len(stats)}")]
-    fps = number(started[0], "fps")
+    fps = number(started[-1], "fps")
     p95 = [number(e, "latency_p95_ms") for e in stats if number(e, "latency_p95_ms") is not None]
     arrival = statistics.mean(number(e, "arrival_fps") for e in stats)
     return [
