@@ -187,7 +187,7 @@ fn mode_section(data: &PanelData, cx: &mut Context<PlayerView>) -> AnyElement {
     }
     let mut rows = vec![button(
         ("settings-mode-auto", 0),
-        "Automatic (best mode PortaCap can find)",
+        &automatic_mode_label(data),
         !data.has_saved_mode,
         PanelAction::SelectMode(None),
         cx,
@@ -203,6 +203,16 @@ fn mode_section(data: &PanelData, cx: &mut Context<PlayerView>) -> AnyElement {
         ));
     }
     section("Video mode", rows)
+}
+
+/// Label of the "Automatic" video mode row. While capturing it names the mode automatic
+/// selection actually settled on, so the user can see what "automatic" resolved to.
+fn automatic_mode_label(data: &PanelData) -> String {
+    let chosen_label = data.active_mode_index.and_then(|index| data.modes.get(index));
+    match chosen_label {
+        Some(label) if !data.has_saved_mode => format!("Automatic: now using {label}"),
+        _ => "Automatic (best mode PortaCap can find)".to_string(),
+    }
 }
 
 fn audio_input_section(data: &PanelData, cx: &mut Context<PlayerView>) -> AnyElement {
@@ -365,4 +375,43 @@ fn button(
             view.apply_panel_action(action.clone(), cx);
         }))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn panel_data(has_saved_mode: bool, active_mode_index: Option<usize>) -> PanelData {
+        PanelData {
+            devices: Vec::new(),
+            active_device_id: None,
+            modes: vec!["1280×720 · 60 fps".to_string(), "1920×1080 · 120 fps".to_string()],
+            active_mode_index,
+            has_saved_mode,
+            audio_inputs: Vec::new(),
+            active_audio_input: None,
+            is_audio_input_pinned: false,
+            scaling: ScalingMode::default(),
+            aspect: AspectOverride::default(),
+            allow_compressed_modes: false,
+            refresh_ceiling_hz: 120.0,
+            volume_percent: 100,
+            is_muted: false,
+            av_offset_ms: 0,
+            show_stats: false,
+        }
+    }
+
+    #[test]
+    fn automatic_row_names_the_mode_automatic_chose() {
+        let label = automatic_mode_label(&panel_data(false, Some(1)));
+        assert_eq!(label, "Automatic: now using 1920×1080 · 120 fps");
+    }
+
+    #[test]
+    fn automatic_row_keeps_generic_text_when_a_mode_is_locked_or_unknown() {
+        let generic = "Automatic (best mode PortaCap can find)";
+        assert_eq!(automatic_mode_label(&panel_data(true, Some(1))), generic);
+        assert_eq!(automatic_mode_label(&panel_data(false, None)), generic);
+    }
 }
