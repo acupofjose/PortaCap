@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use audio_core::{AudioQuirk, DriftController, GainRamp, InputFixer, PullResampler, StereoFrame};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -177,7 +177,7 @@ fn build_input_stream(
             move |samples: &[f32], _| {
                 fixer.process(samples, |frame| {
                     let _ = producer.push(frame);
-                })
+                });
             },
             on_error,
             None,
@@ -282,7 +282,7 @@ impl OutputRenderer {
                 *second = right;
             } else {
                 // Mono output: mix both channels.
-                output_frame[0] = (left + right) * 0.5;
+                output_frame[0] = f32::midpoint(left, right);
             }
         }
     }
@@ -313,11 +313,16 @@ fn spawn_tone_feeder(
         .name("portacap-test-tone".into())
         .spawn(move || {
             let mut tone = fake_capture::TestTone::new(sample_rate_hz);
+            // Sleep until an absolute deadline, not for a fixed time after each push:
+            // `thread::sleep` always overshoots, so a relative sleep delivers fewer
+            // than 48 000 frames per second and the output ring slowly runs dry.
+            let mut next_wake = Instant::now();
             while still_running.load(Ordering::Relaxed) {
                 for _ in 0..TONE_CHUNK_FRAMES {
                     let _ = producer.push(tone.next_frame());
                 }
-                thread::sleep(TONE_CHUNK_INTERVAL);
+                next_wake += TONE_CHUNK_INTERVAL;
+                thread::sleep(next_wake.saturating_duration_since(Instant::now()));
             }
         })
         .map_err(AudioError::backend)?;

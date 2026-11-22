@@ -103,9 +103,18 @@ fn run_fake_device(
     let started = Instant::now();
     let disappear_after = scenario.disappears_after_seconds().map(Duration::from_secs);
 
+    let mut next_due = Instant::now();
     for frame_index in 0_u64.. {
+        // Pace against an absolute deadline so the time spent drawing a frame and the
+        // sleep overshoot do not add to the interval and drag the rate below target.
+        next_due += schedule.next_delay();
+        let now = Instant::now();
+        if now.saturating_duration_since(next_due) > schedule.frame_interval() {
+            // Drawing is slower than the target rate: skip the backlog, no catch-up burst.
+            next_due = now;
+        }
         // `recv_timeout` doubles as the frame pacing sleep and the stop check.
-        match stop_receiver.recv_timeout(schedule.next_delay()) {
+        match stop_receiver.recv_timeout(next_due.saturating_duration_since(now)) {
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
         }

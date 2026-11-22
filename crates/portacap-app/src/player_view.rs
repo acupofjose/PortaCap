@@ -37,6 +37,7 @@ const AV_OFFSET_STEP_MS: i32 = 5;
 const AV_OFFSET_RANGE_MS: std::ops::RangeInclusive<i32> = -10..=200;
 
 /// Things that happen off the UI thread and need the view's attention.
+#[derive(Clone, Copy)]
 enum BackgroundEvent {
     /// A capture device was plugged in or out.
     DevicesChanged,
@@ -647,7 +648,7 @@ impl PlayerView {
         if let Some(error) = &self.start_error {
             return Some(overlays::centred_message(
                 "Could not start capture",
-                &[error.clone()],
+                std::slice::from_ref(error),
                 None,
             ));
         }
@@ -673,7 +674,7 @@ impl Render for PlayerView {
         let stats = self.show_stats.then(|| overlays::stats_panel(self.stats_lines()));
         let info = self.show_info.then(|| overlays::info_panel(self.info_sections(&report)));
         let message = self.centred_message(&report, cx);
-        let status = self.status.as_ref().map(|(text, _)| overlays::status_toast(text));
+        let toast = self.status.as_ref().map(|(text, _)| overlays::status_toast(text));
 
         div()
             .key_context(PLAYER_CONTEXT)
@@ -701,7 +702,7 @@ impl Render for PlayerView {
             .children(message)
             .children(stats)
             .children(info)
-            .children(status)
+            .children(toast)
     }
 }
 
@@ -765,7 +766,7 @@ fn spawn_overlay_ticker(cx: &mut Context<PlayerView>) {
     cx.spawn(async move |this, cx| {
         loop {
             cx.background_executor().timer(OVERLAY_REFRESH).await;
-            if this.update(cx, |this, cx| this.tick(cx)).is_err() {
+            if this.update(cx, PlayerView::tick).is_err() {
                 break;
             }
         }
