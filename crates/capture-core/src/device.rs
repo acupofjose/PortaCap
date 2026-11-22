@@ -67,9 +67,87 @@ impl CaptureDevice {
     }
 }
 
+/// Picks which device to start capturing from, if the app should start or switch at all.
+///
+/// `preferred_id` and `preferred_model_id` describe the device the user chose last. The
+/// exact id wins; if the stick came back in another USB port its id changed, so the model
+/// id is the fallback. With nothing running, the preferred device is started, else the first
+/// one. With something running (possibly a fallback chosen while the preferred device was
+/// unplugged), the answer is `Some` only when the preferred device is present and not
+/// already the active one, so a replugged stick takes the picture back.
+pub fn device_to_start<'a>(
+    devices: &'a [CaptureDevice],
+    preferred_id: Option<&str>,
+    preferred_model_id: Option<&str>,
+    active_id: Option<&str>,
+) -> Option<&'a CaptureDevice> {
+    let by_id = preferred_id.and_then(|id| devices.iter().find(|device| device.unique_id == id));
+    let preferred = by_id.or_else(|| {
+        preferred_model_id.and_then(|model| devices.iter().find(|device| device.model_id == model))
+    });
+    match active_id {
+        None => preferred.or_else(|| devices.first()),
+        Some(active) => preferred.filter(|device| device.unique_id != active),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn device(unique_id: &str, model_id: &str) -> CaptureDevice {
+        CaptureDevice {
+            unique_id: unique_id.to_string(),
+            model_id: model_id.to_string(),
+            name: unique_id.to_string(),
+            manufacturer: String::new(),
+            usb_ids: None,
+        }
+    }
+
+    #[test]
+    fn starts_the_preferred_device_when_nothing_runs() {
+        let devices = [device("obs", "obs-model"), device("stick", "stick-model")];
+        let chosen = device_to_start(&devices, Some("stick"), Some("stick-model"), None);
+        assert_eq!(chosen.map(|d| d.unique_id.as_str()), Some("stick"));
+    }
+
+    #[test]
+    fn starts_the_first_device_when_there_is_no_preference() {
+        let devices = [device("obs", "obs-model"), device("stick", "stick-model")];
+        let chosen = device_to_start(&devices, None, None, None);
+        assert_eq!(chosen.map(|d| d.unique_id.as_str()), Some("obs"));
+    }
+
+    #[test]
+    fn takes_the_picture_back_when_the_preferred_device_returns() {
+        let devices = [device("obs", "obs-model"), device("stick", "stick-model")];
+        let chosen = device_to_start(&devices, Some("stick"), Some("stick-model"), Some("obs"));
+        assert_eq!(chosen.map(|d| d.unique_id.as_str()), Some("stick"));
+    }
+
+    #[test]
+    fn stays_on_the_fallback_while_the_preferred_device_is_missing() {
+        let devices = [device("obs", "obs-model")];
+        assert_eq!(
+            device_to_start(&devices, Some("stick"), Some("stick-model"), Some("obs")),
+            None
+        );
+    }
+
+    #[test]
+    fn does_nothing_when_already_on_the_preferred_device() {
+        let devices = [device("stick", "stick-model")];
+        assert_eq!(device_to_start(&devices, Some("stick"), None, Some("stick")), None);
+    }
+
+    #[test]
+    fn finds_the_stick_again_by_model_after_a_port_change() {
+        let devices = [device("obs", "obs-model"), device("stick-port-2", "stick-model")];
+        let chosen =
+            device_to_start(&devices, Some("stick-port-1"), Some("stick-model"), Some("obs"));
+        assert_eq!(chosen.map(|d| d.unique_id.as_str()), Some("stick-port-2"));
+    }
 
     #[test]
     fn parses_uvc_model_id() {

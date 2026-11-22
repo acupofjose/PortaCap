@@ -18,7 +18,7 @@ pub mod video_mode;
 
 pub use cadence::{CadenceSnapshot, CadenceTracker, FrameSample, monotonic_micros};
 pub use delivery::delivery_shortfall;
-pub use device::{CaptureDevice, UsbIds};
+pub use device::{CaptureDevice, UsbIds, device_to_start};
 pub use error::CaptureError;
 pub use fourcc::FourCc;
 pub use mailbox::FrameMailbox;

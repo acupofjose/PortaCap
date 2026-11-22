@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use audio_passthrough::PassthroughControl;
 use capture_core::{
     CadenceSnapshot, CadenceTracker, CaptureDevice, FrameMailbox, ModeChoice, NegotiationOutcome,
-    NoPictureGate, SignalPresence, SignalReport, delivery_shortfall, monotonic_micros,
+    NoPictureGate, SignalPresence, SignalReport, delivery_shortfall, device_to_start,
+    monotonic_micros,
 };
 use capture_macos::{AccessState, CaptureSinks, CapturedFrame, HotplugWatcher};
 use display_geometry::{AspectOverride, ScalingMode};
@@ -222,11 +223,16 @@ impl PlayerView {
             self.stop_active(cx);
             self.show_status("Capture device disconnected");
         }
-        if self.active.is_none() && !self.is_starting {
-            let preferred = self.settings.last_device_id.as_ref().and_then(|last_id| {
-                self.devices.iter().find(|device| &device.unique_id == last_id)
-            });
-            if let Some(device) = preferred.or_else(|| self.devices.first()).cloned() {
+        if !self.is_starting {
+            let active_id = self.active.as_ref().map(|active| active.device.unique_id.as_str());
+            let to_start = device_to_start(
+                &self.devices,
+                self.settings.last_device_id.as_deref(),
+                self.settings.last_device_model_id.as_deref(),
+                active_id,
+            )
+            .cloned();
+            if let Some(device) = to_start {
                 self.start_device(device, None, cx);
             }
         }
@@ -270,6 +276,22 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// True if `device` is the remembered one (by id or model), or nothing is remembered yet.
+    fn is_preferred_or_unset(&self, device: &CaptureDevice) -> bool {
+        let Some(preferred_id) = &self.settings.last_device_id else {
+            return true;
+        };
+        *preferred_id == device.unique_id
+            || self.settings.last_device_model_id.as_deref() == Some(device.model_id.as_str())
+    }
+
+    /// Makes `device` the one PortaCap returns to after it was unplugged.
+    pub(super) fn remember_preferred_device(&mut self, device: &CaptureDevice) {
+        self.settings.last_device_id = Some(device.unique_id.clone());
+        self.settings.last_device_model_id = Some(device.model_id.clone());
+        self.settings.save();
+    }
+
     fn finish_start(&mut self, result: Result<ActiveCapture, String>, cx: &mut Context<Self>) {
         self.is_starting = false;
         match result {
@@ -289,8 +311,12 @@ impl PlayerView {
                     audio_problem = ?active.audio.problem,
                     "hwtest"
                 );
-                self.settings.last_device_id = Some(active.device.unique_id.clone());
-                self.settings.save();
+                // Only remember a device the user chose or that is the remembered one. A
+                // fallback started while the preferred stick was unplugged must not replace
+                // it, or the stick could never take the picture back when replugged.
+                if self.is_preferred_or_unset(&active.device) {
+                    self.remember_preferred_device(&active.device);
+                }
                 self.active = Some(active);
             }
             Err(message) => {
@@ -509,6 +535,7 @@ impl PlayerView {
         let next_index = current_index.map_or(0, |index| (index + 1) % self.devices.len());
         let device = self.devices[next_index].clone();
         self.show_status(&format!("Switching to {}", device.name));
+        self.remember_preferred_device(&device);
         self.start_device(device, None, cx);
     }
 

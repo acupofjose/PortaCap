@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     /// Unique id of the device used last time.
     pub last_device_id: Option<String>,
+    /// Model id of that device, to find it again if it returns in another USB port.
+    pub last_device_model_id: Option<String>,
     /// Mode picked by hand, per device model id.
     pub saved_modes: HashMap<String, SavedModeSetting>,
     /// Audio input picked by hand, per video device name.
@@ -69,6 +71,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             last_device_id: None,
+            last_device_model_id: None,
             saved_modes: HashMap::new(),
             audio_pairings: HashMap::new(),
             volume: 0.8,

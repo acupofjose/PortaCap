@@ -101,6 +101,7 @@ impl PlayerView {
             return;
         };
         self.show_status(&format!("Switching to {}", device.name));
+        self.remember_preferred_device(&device);
         self.start_device(device, None, cx);
     }
 
