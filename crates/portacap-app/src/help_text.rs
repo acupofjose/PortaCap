@@ -18,6 +18,16 @@ pub const NO_PICTURE_STEPS: &[&str] = &[
 pub const USB2_WARNING: &str = "This device seems to be on a USB 2 link: raw 1080p60 does not fit, \
      so it is using MJPEG. Use a USB 3 port and cable for the best picture and latency.";
 
+/// Shown when the device delivers fewer frames per second than its mode lists.
+///
+/// `arrival_fps` is what actually arrives, `mode_fps` what the mode promises.
+pub fn under_delivery_warning(arrival_fps: f64, mode_fps: f64) -> String {
+    format!(
+        "This device delivers only {arrival_fps:.0} fps in a {mode_fps:.0} fps mode, so motion \
+         will not be smooth. Pick another video mode (V), for example 1920×1080 at 60 fps."
+    )
+}
+
 /// Shown when camera permission is missing.
 pub const CAMERA_PERMISSION_TITLE: &str = "PortaCap needs camera access";
 

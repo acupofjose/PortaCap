@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 
 use audio_passthrough::PassthroughControl;
 use capture_core::{
-    CadenceTracker, CaptureDevice, FrameMailbox, ModeChoice, NegotiationOutcome, NoPictureGate,
-    SignalPresence, SignalReport, monotonic_micros,
+    CadenceSnapshot, CadenceTracker, CaptureDevice, FrameMailbox, ModeChoice, NegotiationOutcome,
+    NoPictureGate, SignalPresence, SignalReport, delivery_shortfall, monotonic_micros,
 };
 use capture_macos::{AccessState, CaptureSinks, CapturedFrame, HotplugWatcher};
 use display_geometry::{AspectOverride, ScalingMode};
@@ -32,6 +32,8 @@ mod telemetry;
 
 /// How often overlays and the "no picture" check refresh.
 const OVERLAY_REFRESH: Duration = Duration::from_millis(250);
+/// Frames that must arrive after a capture starts before its rate is judged against the mode.
+const MIN_FRAMES_BEFORE_DELIVERY_CHECK: u64 = 180;
 /// In full screen, the mouse pointer hides after this long without moving.
 const CURSOR_HIDE_DELAY: Duration = Duration::from_secs(2);
 /// How long a status toast stays up.
@@ -596,6 +598,17 @@ impl PlayerView {
 // ----- drawing --------------------------------------------------------------
 
 impl PlayerView {
+    /// A warning when the device delivers clearly fewer frames per second than its mode
+    /// lists. Waits for enough frames since the capture started to measure fairly.
+    fn under_delivery_warning(&self, snapshot: &CadenceSnapshot) -> Option<String> {
+        let active = self.active.as_ref()?;
+        if snapshot.total_frames < MIN_FRAMES_BEFORE_DELIVERY_CHECK {
+            return None;
+        }
+        delivery_shortfall(snapshot.arrival_fps, active.report.active_fps)?;
+        Some(help_text::under_delivery_warning(snapshot.arrival_fps, active.report.active_fps))
+    }
+
     fn stats_lines(&self) -> Vec<String> {
         let snapshot = self
             .cadence
@@ -609,6 +622,7 @@ impl PlayerView {
                 active.report.active_mode, active.report.active_fps
             ));
         }
+        lines.extend(self.under_delivery_warning(&snapshot));
         lines.push(format!(
             "arriving {:.1} fps · game {:.1} fps · jitter {:.2} ms",
             snapshot.arrival_fps, snapshot.content_fps, snapshot.jitter_ms
@@ -651,6 +665,12 @@ impl PlayerView {
         if active.looks_like_usb2 {
             device_lines.push(help_text::USB2_WARNING.to_string());
         }
+        let snapshot = self
+            .cadence
+            .lock()
+            .map(|cadence| cadence.snapshot(monotonic_micros()))
+            .unwrap_or_default();
+        device_lines.extend(self.under_delivery_warning(&snapshot));
         sections.push(("Device".to_string(), device_lines));
 
         let mode_lines = active

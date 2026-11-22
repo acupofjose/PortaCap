@@ -6,6 +6,7 @@
 //! types, and the app crate makes decisions with them.
 
 pub mod cadence;
+pub mod delivery;
 pub mod device;
 pub mod error;
 pub mod fourcc;
@@ -16,6 +17,7 @@ pub mod usb_link;
 pub mod video_mode;
 
 pub use cadence::{CadenceSnapshot, CadenceTracker, FrameSample, monotonic_micros};
+pub use delivery::delivery_shortfall;
 pub use device::{CaptureDevice, UsbIds};
 pub use error::CaptureError;
 pub use fourcc::FourCc;
