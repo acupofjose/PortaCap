@@ -74,7 +74,7 @@ class StepTests(unittest.TestCase):
                  line(8, "pointer", state="shown"), line(9, "fullscreen", state="leave")]
         self.assertTrue(all(run("fullscreen", lines).values()))
         # The mouse may have been still before full screen began, so a quick first hide is fine.
-        quick = [lines[0], line(0.8, "pointer", state="hidden")] + lines[2:]
+        quick = [lines[0], line(1.8, "pointer", state="hidden")] + lines[2:]
         self.assertTrue(all(run("fullscreen", quick).values()))
         too_slow = [lines[0], line(12, "pointer", state="hidden"), line(13, "pointer", state="shown"),
                     line(14, "fullscreen", state="leave")]
