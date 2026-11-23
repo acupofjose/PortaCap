@@ -37,6 +37,9 @@ const OVERLAY_REFRESH: Duration = Duration::from_millis(250);
 const MIN_FRAMES_BEFORE_DELIVERY_CHECK: u64 = 180;
 /// In full screen, the mouse pointer hides after this long without moving.
 const CURSOR_HIDE_DELAY: Duration = Duration::from_secs(2);
+/// After launch, the settings button stays visible this long even if the mouse never moves,
+/// so a new user sees where settings are.
+const SETTINGS_BUTTON_LAUNCH_DURATION: Duration = Duration::from_secs(10);
 /// How long a status toast stays up.
 const STATUS_DURATION: Duration = Duration::from_secs(2);
 /// Volume change per key press.
@@ -88,8 +91,11 @@ pub struct PlayerView {
     show_stats: bool,
     /// The big panel on screen, if any. Only one at a time.
     open_panel: Option<OpenPanel>,
-    /// When the mouse last moved over the window, for hiding the pointer in full screen.
+    /// When the mouse last moved over the window, for hiding the pointer in full screen
+    /// and the settings button everywhere.
     last_mouse_move: Instant,
+    /// When this view was created, for showing the settings button at launch.
+    launched_at: Instant,
     /// Seconds between periodic stats log lines (`PORTACAP_LOG_STATS`), if enabled.
     stats_log_interval: Option<Duration>,
     last_stats_log: Instant,
@@ -162,6 +168,7 @@ impl PlayerView {
             status: None,
             open_panel: None,
             last_mouse_move: Instant::now(),
+            launched_at: Instant::now(),
             stats_log_interval: telemetry::stats_log_interval_from_env(),
             last_stats_log: Instant::now(),
             last_logged_presence: None,
@@ -836,8 +843,16 @@ impl Render for PlayerView {
 
 impl PlayerView {
     /// A small gear in the bottom-left corner that opens the settings panel.
+    ///
+    /// It shows for the first seconds after launch, then only while the mouse is moving
+    /// (it hides on the same idle delay as the pointer), so it never sits over the game.
     fn settings_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.open_panel == Some(OpenPanel::Settings) {
+        let is_visible = is_settings_button_visible(
+            self.launched_at.elapsed(),
+            self.last_mouse_move.elapsed(),
+            self.open_panel,
+        );
+        if !is_visible {
             return None;
         }
         Some(
@@ -861,6 +876,25 @@ impl PlayerView {
                 }))
                 .into_any_element(),
         )
+    }
+}
+
+/// Whether the settings button is drawn.
+///
+/// Hidden while the settings panel itself is open. Otherwise shown during the launch period,
+/// while another panel is open (the pointer is in use then), or until the mouse has been still
+/// for the pointer's hide delay.
+fn is_settings_button_visible(
+    since_launch: Duration,
+    since_mouse_move: Duration,
+    open_panel: Option<OpenPanel>,
+) -> bool {
+    match open_panel {
+        Some(OpenPanel::Settings) => false,
+        Some(_) => true,
+        None => {
+            since_launch <= SETTINGS_BUTTON_LAUNCH_DURATION || since_mouse_move <= CURSOR_HIDE_DELAY
+        }
     }
 }
 
@@ -938,4 +972,37 @@ fn spawn_overlay_ticker(cx: &mut Context<PlayerView>) {
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod settings_button_tests {
+    use super::*;
+
+    const STILL: Duration = Duration::from_secs(60);
+
+    #[test]
+    fn shows_during_launch_period_without_mouse_movement() {
+        assert!(is_settings_button_visible(Duration::from_secs(9), STILL, None));
+    }
+
+    #[test]
+    fn hides_after_launch_period_when_mouse_is_still() {
+        assert!(!is_settings_button_visible(Duration::from_secs(11), STILL, None));
+    }
+
+    #[test]
+    fn reappears_when_the_mouse_moves() {
+        assert!(is_settings_button_visible(STILL, Duration::from_millis(100), None));
+    }
+
+    #[test]
+    fn hidden_while_the_settings_panel_is_open() {
+        let open = Some(OpenPanel::Settings);
+        assert!(!is_settings_button_visible(Duration::ZERO, Duration::ZERO, open));
+    }
+
+    #[test]
+    fn stays_while_another_panel_is_open() {
+        assert!(is_settings_button_visible(STILL, STILL, Some(OpenPanel::Info)));
+    }
 }
