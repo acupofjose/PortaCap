@@ -454,14 +454,14 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "audio-core"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "capture-core",
 ]
 
 [[package]]
 name = "audio-passthrough"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "audio-core",
  "cpal",
@@ -822,11 +822,11 @@ dependencies = [
 
 [[package]]
 name = "capture-core"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "capture-macos"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "block2",
  "capture-core",
@@ -1521,7 +1521,7 @@ dependencies = [
 
 [[package]]
 name = "display-geometry"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "displaydoc"
@@ -1754,7 +1754,7 @@ dependencies = [
 
 [[package]]
 name = "fake-capture"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "fastrand"
@@ -4323,7 +4323,7 @@ checksum = "5da3b0203fd7ee5720aa0b5e790b591aa5d3f41c3ed2c34a3a393382198af2f7"
 
 [[package]]
 name = "portacap-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "anyhow",
  "audio-core",
@@ -5373,7 +5373,7 @@ dependencies = [
 
 [[package]]
 name = "signal-probe"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "capture-core",
 ]
