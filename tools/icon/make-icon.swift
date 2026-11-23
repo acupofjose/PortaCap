@@ -1,236 +1,81 @@
-// Generates the PortaCap app icon (a stylized CRT television) with CoreGraphics.
+// Builds the PortaCap app icon from the artwork in tools/icon/art-cutout.png.
 //
 // Usage (from the repository root):
+//   swift tools/icon/cut-out-background.swift   # only when tools/icon/source-art.jpg changes
 //   swift tools/icon/make-icon.swift [--keep-iconset]
 //
 // Outputs:
 //   packaging/macos/PortaCap.icns   the icon the app bundle ships
 //   docs/icon-preview.png           a 1024x1024 preview for humans
 //
-// One drawing routine renders every size, so the small sizes stay faithful to the large one.
-// Fine details (scanlines, knobs, speaker grille) are skipped at tiny sizes where they would
-// only turn into noise. Only tools present on every Mac are used (CoreGraphics, iconutil).
+// The artwork is cropped to its visible pixels and scaled to fill the icon, so there is
+// no dead space around it. Only tools present on every Mac are used (CoreGraphics, iconutil).
 
 import CoreGraphics
 import Foundation
 import ImageIO
 
-// MARK: - Helpers
+/// Share of the icon's width or height the artwork may fill. The rest is a thin margin
+/// that keeps the soft shadow from being clipped.
+let fillFraction: CGFloat = 0.95
 
+let scriptUrl = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
+let toolsDir = scriptUrl.deletingLastPathComponent()
+let repoRoot = toolsDir.deletingLastPathComponent().deletingLastPathComponent()
+let fileManager = FileManager.default
 let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
-func color(_ red: CGFloat, _ green: CGFloat, _ blue: CGFloat, _ alpha: CGFloat = 1) -> CGColor {
-    CGColor(colorSpace: colorSpace, components: [red, green, blue, alpha])!
+guard let source = CGImageSourceCreateWithURL(
+    toolsDir.appendingPathComponent("art-cutout.png") as CFURL, nil),
+    let fullArt = CGImageSourceCreateImageAtIndex(source, 0, nil)
+else { fatalError("run tools/icon/cut-out-background.swift first") }
+
+/// The smallest rectangle (in image coordinates, origin top-left) that holds visible pixels.
+func visibleBounds(of image: CGImage) -> CGRect {
+    let width = image.width, height = image.height
+    var pixels = [UInt8](repeating: 0, count: width * height * 4)
+    pixels.withUnsafeMutableBytes { buffer in
+        let context = CGContext(
+            data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+    var minX = width, maxX = 0, minY = height, maxY = 0
+    for y in 0..<height {
+        for x in 0..<width where pixels[(y * width + x) * 4 + 3] > 24 {
+            minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+        }
+    }
+    return CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
 }
 
-func gradient(_ stops: [(CGFloat, CGColor)]) -> CGGradient {
-    CGGradient(
-        colorsSpace: colorSpace,
-        colors: stops.map { $0.1 } as CFArray,
-        locations: stops.map { $0.0 }
-    )!
-}
-
-func roundedPath(_ rect: CGRect, radius: CGFloat) -> CGPath {
-    CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-}
-
-func fillLinear(
-    _ context: CGContext, path: CGPath, stops: [(CGFloat, CGColor)], from: CGPoint, to: CGPoint
-) {
-    context.saveGState()
-    context.addPath(path)
-    context.clip()
-    context.drawLinearGradient(gradient(stops), start: from, end: to, options: [])
-    context.restoreGState()
-}
-
-// MARK: - Drawing (all coordinates are in a 1024x1024 space, origin bottom-left)
+let art = fullArt.cropping(to: visibleBounds(of: fullArt))!
 
 func drawIcon(pixelSize: Int) -> CGImage {
     let context = CGContext(
         data: nil, width: pixelSize, height: pixelSize, bitsPerComponent: 8, bytesPerRow: 0,
-        space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    )!
-    let scale = CGFloat(pixelSize) / 1024
-    context.scaleBy(x: scale, y: scale)
+        space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     context.interpolationQuality = .high
-
-    let showsDetail = pixelSize >= 64
-    let showsFineDetail = pixelSize >= 128
-
-    // Body 964 wide and 840 tall, centred in the 1024 canvas with a thin margin for the shadow.
-    let bodyRect = CGRect(x: 30, y: 92, width: 964, height: 840)
-    let bodyPath = roundedPath(bodyRect, radius: 180)
-
-    drawBody(context, bodyRect: bodyRect, bodyPath: bodyPath, scale: scale)
-
-    // The glass fills nearly the whole body; only a slim strip on the right holds the controls.
-    let screenRect = CGRect(x: 72, y: 134, width: 790, height: 756)
-    drawScreen(
-        context, screenRect: screenRect, showsDetail: showsDetail,
-        showsFineDetail: showsFineDetail, scale: scale)
-
-    if showsDetail {
-        drawControls(context, bodyRect: bodyRect, showsFineDetail: showsFineDetail)
-    }
+    let canvas = CGFloat(pixelSize)
+    let scale = canvas * fillFraction / CGFloat(max(art.width, art.height))
+    let drawSize = CGSize(width: CGFloat(art.width) * scale, height: CGFloat(art.height) * scale)
+    let drawRect = CGRect(
+        x: (canvas - drawSize.width) / 2, y: (canvas - drawSize.height) / 2,
+        width: drawSize.width, height: drawSize.height)
+    context.setShadow(
+        offset: CGSize(width: 0, height: -canvas * 0.012), blur: canvas * 0.02,
+        color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.45))
+    context.draw(art, in: drawRect)
     return context.makeImage()!
 }
 
-func drawBody(_ context: CGContext, bodyRect: CGRect, bodyPath: CGPath, scale: CGFloat) {
-    // Soft drop shadow comes from filling the body once with a shadow enabled.
-    context.saveGState()
-    context.setShadow(
-        offset: CGSize(width: 0, height: -22 * scale), blur: 38 * scale,
-        color: color(0, 0, 0, 0.5))
-    context.setFillColor(color(0.12, 0.13, 0.15))
-    context.addPath(bodyPath)
-    context.fillPath()
-    context.restoreGState()
-
-    // Dark plastic: lighter at the top where the light hits, darker at the bottom.
-    fillLinear(
-        context, path: bodyPath,
-        stops: [
-            (0, color(0.08, 0.09, 0.10)), (0.6, color(0.17, 0.18, 0.21)),
-            (1, color(0.30, 0.32, 0.36)),
-        ],
-        from: CGPoint(x: 0, y: bodyRect.minY), to: CGPoint(x: 0, y: bodyRect.maxY))
-
-    // Thin rim light along the top edge so the body reads against dark backgrounds.
-    context.saveGState()
-    context.addPath(bodyPath)
-    context.clip()
-    context.setStrokeColor(color(1, 1, 1, 0.22))
-    context.setLineWidth(8)
-    context.addPath(roundedPath(bodyRect.insetBy(dx: 4, dy: 4), radius: 176))
-    context.strokePath()
-    context.restoreGState()
-}
-
-func drawScreen(
-    _ context: CGContext, screenRect: CGRect, showsDetail: Bool, showsFineDetail: Bool,
-    scale: CGFloat
-) {
-    // Recessed bezel around the glass.
-    let recessRect = screenRect.insetBy(dx: -16, dy: -16)
-    fillLinear(
-        context, path: roundedPath(recessRect, radius: 146),
-        stops: [(0, color(0.03, 0.03, 0.04)), (1, color(0.12, 0.13, 0.15))],
-        from: CGPoint(x: 0, y: recessRect.minY), to: CGPoint(x: 0, y: recessRect.maxY))
-
-    // Phosphor glow spilling onto the bezel.
-    let glassPath = roundedPath(screenRect, radius: 130)
-    context.saveGState()
-    context.setShadow(offset: .zero, blur: 40 * scale, color: color(0.2, 1.0, 0.8, 0.55))
-    context.setFillColor(color(0.1, 0.5, 0.45))
-    context.addPath(glassPath)
-    context.fillPath()
-    context.restoreGState()
-
-    context.saveGState()
-    context.addPath(glassPath)
-    context.clip()
-
-    // Glowing phosphor with a soft vignette towards the edges.
-    let center = CGPoint(x: screenRect.midX, y: screenRect.midY + 20)
-    context.drawRadialGradient(
-        gradient([
-            (0, color(0.62, 1.00, 0.88)), (0.35, color(0.25, 0.85, 0.72)),
-            (0.7, color(0.07, 0.42, 0.40)), (1, color(0.01, 0.10, 0.11)),
-        ]),
-        startCenter: center, startRadius: 0, endCenter: center, endRadius: 480, options: [
-            .drawsAfterEndLocation
-        ])
-
-    if showsDetail { drawScanlines(context, screenRect: screenRect, isFine: showsFineDetail) }
-    drawReflection(context, screenRect: screenRect)
-    context.restoreGState()
-
-    // Dark glass edge to sell the convex curve.
-    context.setStrokeColor(color(0, 0, 0, 0.55))
-    context.setLineWidth(10)
-    context.addPath(glassPath)
-    context.strokePath()
-}
-
-func drawScanlines(_ context: CGContext, screenRect: CGRect, isFine: Bool) {
-    let spacing: CGFloat = isFine ? 16 : 32
-    context.setFillColor(color(0, 0.08, 0.07, isFine ? 0.10 : 0.08))
-    var lineY = screenRect.minY + 8
-    while lineY < screenRect.maxY {
-        context.fill(CGRect(x: screenRect.minX, y: lineY, width: screenRect.width, height: spacing / 3))
-        lineY += spacing
-    }
-}
-
-func drawReflection(_ context: CGContext, screenRect: CGRect) {
-    // A diagonal band of light across the upper-left, like a window reflecting in the glass.
-    let band = CGMutablePath()
-    band.move(to: CGPoint(x: screenRect.minX - 10, y: screenRect.maxY + 10))
-    band.addLine(to: CGPoint(x: screenRect.minX + 360, y: screenRect.maxY + 10))
-    band.addLine(to: CGPoint(x: screenRect.minX - 10, y: screenRect.maxY - 360))
-    band.closeSubpath()
-    context.saveGState()
-    // Following the glass outline (slightly inset) makes the highlight curve with the corner.
-    context.addPath(roundedPath(screenRect.insetBy(dx: 18, dy: 18), radius: 112))
-    context.clip()
-    context.addPath(band)
-    context.clip()
-    context.drawLinearGradient(
-        gradient([(0, color(1, 1, 1, 0.34)), (1, color(1, 1, 1, 0.03))]),
-        start: CGPoint(x: screenRect.minX + 60, y: screenRect.maxY),
-        end: CGPoint(x: screenRect.minX + 200, y: screenRect.maxY - 300), options: [])
-    context.restoreGState()
-}
-
-func drawControls(_ context: CGContext, bodyRect: CGRect, showsFineDetail: Bool) {
-    let columnX = (bodyRect.maxX + 862) / 2
-
-    // Two knobs.
-    for knobY in [CGFloat(800), CGFloat(705)] {
-        let knobRect = CGRect(x: columnX - 30, y: knobY - 30, width: 60, height: 60)
-        context.saveGState()
-        context.setShadow(offset: CGSize(width: 0, height: -4), blur: 8, color: color(0, 0, 0, 0.6))
-        context.setFillColor(color(0.2, 0.21, 0.24))
-        context.fillEllipse(in: knobRect)
-        context.restoreGState()
-        context.drawRadialGradient(
-            gradient([(0, color(0.62, 0.64, 0.68)), (1, color(0.16, 0.17, 0.20))]),
-            startCenter: CGPoint(x: knobRect.midX - 8, y: knobRect.midY + 10), startRadius: 0,
-            endCenter: CGPoint(x: knobRect.midX, y: knobRect.midY), endRadius: 34,
-            options: [])
-        context.setStrokeColor(color(0.05, 0.05, 0.06))
-        context.setLineWidth(5)
-        context.move(to: CGPoint(x: knobRect.midX, y: knobRect.midY))
-        context.addLine(to: CGPoint(x: knobRect.midX + 15, y: knobRect.midY + 15))
-        context.strokePath()
-    }
-
-    // Speaker grille.
-    guard showsFineDetail else { return }
-    context.setFillColor(color(0.03, 0.03, 0.04, 0.85))
-    for slotIndex in 0..<5 {
-        let slotY = 235 + CGFloat(slotIndex) * 30
-        context.addPath(roundedPath(CGRect(x: columnX - 28, y: slotY, width: 56, height: 12), radius: 6))
-        context.fillPath()
-    }
-}
-
-// MARK: - Output
-
 func writePng(_ image: CGImage, to url: URL) {
     guard let destination = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil)
-    else { fatalError("cannot create PNG destination for \(url.path)") }
+    else { fatalError("cannot write \(url.path)") }
     CGImageDestinationAddImage(destination, image, nil)
     guard CGImageDestinationFinalize(destination) else { fatalError("cannot write \(url.path)") }
 }
-
-let scriptUrl = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
-let fileManager = FileManager.default
-// The script lives in tools/icon/, so the repository root is two levels up.
-let repoRoot = scriptUrl.deletingLastPathComponent().deletingLastPathComponent()
-    .deletingLastPathComponent()
 
 let iconsetUrl = fileManager.temporaryDirectory
     .appendingPathComponent("portacap-icon-\(ProcessInfo.processInfo.processIdentifier)")
