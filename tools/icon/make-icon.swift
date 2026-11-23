@@ -1,7 +1,7 @@
-// Builds the PortaCap app icon from the artwork in tools/icon/art-cutout.png.
+// Builds the PortaCap app icon from the artwork in tools/icon/art.png (a PNG with a
+// transparent background).
 //
 // Usage (from the repository root):
-//   swift tools/icon/cut-out-background.swift   # only when tools/icon/source-art.jpg changes
 //   swift tools/icon/make-icon.swift [--keep-iconset]
 //
 // Outputs:
@@ -26,9 +26,9 @@ let fileManager = FileManager.default
 let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
 
 guard let source = CGImageSourceCreateWithURL(
-    toolsDir.appendingPathComponent("art-cutout.png") as CFURL, nil),
+    toolsDir.appendingPathComponent("art.png") as CFURL, nil),
     let fullArt = CGImageSourceCreateImageAtIndex(source, 0, nil)
-else { fatalError("run tools/icon/cut-out-background.swift first") }
+else { fatalError("cannot read tools/icon/art.png") }
 
 /// The smallest rectangle (in image coordinates, origin top-left) that holds visible pixels.
 func visibleBounds(of image: CGImage) -> CGRect {
