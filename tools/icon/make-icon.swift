@@ -2,7 +2,10 @@
 // transparent background).
 //
 // Usage (from the repository root):
-//   swift tools/icon/make-icon.swift [--keep-iconset]
+//   swift tools/icon/make-icon.swift [--no-tile] [--keep-iconset]
+//
+// By default the artwork sits on a dark teal rounded-square tile, the shape macOS app icons
+// have had since Big Sur. --no-tile draws the bare artwork instead, filling the canvas.
 //
 // Outputs:
 //   packaging/macos/PortaCap.icns   the icon the app bundle ships
@@ -15,9 +18,13 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// Share of the icon's width or height the artwork may fill. The rest is a thin margin
-/// that keeps the soft shadow from being clipped.
-let fillFraction: CGFloat = 0.95
+let usesTile = !CommandLine.arguments.contains("--no-tile")
+
+/// Size of the tile as a share of the canvas. Apple's macOS icon grid is an 824 pt rounded
+/// square on a 1024 pt canvas; the rest is room for the drop shadow.
+let tileFraction: CGFloat = 824.0 / 1024.0
+/// Share of the tile (or, without a tile, the canvas) that the artwork may fill.
+let fillFraction: CGFloat = usesTile ? 0.86 : 0.95
 
 let scriptUrl = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
 let toolsDir = scriptUrl.deletingLastPathComponent()
@@ -52,13 +59,45 @@ func visibleBounds(of image: CGImage) -> CGRect {
 
 let art = fullArt.cropping(to: visibleBounds(of: fullArt))!
 
+/// The rounded-square plate behind the artwork: dark teal, lighter towards the top.
+func drawTile(_ context: CGContext, rect: CGRect, canvas: CGFloat) {
+    let path = CGPath(
+        roundedRect: rect, cornerWidth: rect.width * 0.225, cornerHeight: rect.width * 0.225,
+        transform: nil)
+    context.saveGState()
+    context.setShadow(
+        offset: CGSize(width: 0, height: -canvas * 0.012), blur: canvas * 0.03,
+        color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.5))
+    context.setFillColor(CGColor(red: 0.04, green: 0.12, blue: 0.14, alpha: 1))
+    context.addPath(path)
+    context.fillPath()
+    context.restoreGState()
+
+    context.saveGState()
+    context.addPath(path)
+    context.clip()
+    let gradient = CGGradient(
+        colorsSpace: colorSpace,
+        colors: [
+            CGColor(red: 0.13, green: 0.36, blue: 0.38, alpha: 1),
+            CGColor(red: 0.03, green: 0.10, blue: 0.12, alpha: 1),
+        ] as CFArray, locations: [0, 1])!
+    context.drawLinearGradient(
+        gradient, start: CGPoint(x: 0, y: rect.maxY), end: CGPoint(x: 0, y: rect.minY), options: [])
+    context.restoreGState()
+}
+
 func drawIcon(pixelSize: Int) -> CGImage {
     let context = CGContext(
         data: nil, width: pixelSize, height: pixelSize, bitsPerComponent: 8, bytesPerRow: 0,
         space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
     context.interpolationQuality = .high
     let canvas = CGFloat(pixelSize)
-    let scale = canvas * fillFraction / CGFloat(max(art.width, art.height))
+    let tileSide = usesTile ? canvas * tileFraction : canvas
+    let tileRect = CGRect(
+        x: (canvas - tileSide) / 2, y: (canvas - tileSide) / 2, width: tileSide, height: tileSide)
+    if usesTile { drawTile(context, rect: tileRect, canvas: canvas) }
+    let scale = tileSide * fillFraction / CGFloat(max(art.width, art.height))
     let drawSize = CGSize(width: CGFloat(art.width) * scale, height: CGFloat(art.height) * scale)
     let drawRect = CGRect(
         x: (canvas - drawSize.width) / 2, y: (canvas - drawSize.height) / 2,
