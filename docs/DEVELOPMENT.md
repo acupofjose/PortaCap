@@ -30,7 +30,7 @@ To share the app with other Macs, sign with a Developer ID identity and notarize
 notary credentials once (it asks for an app-specific password from appleid.apple.com):
 
 ```sh
-xcrun notarytool store-credentials portacap-notary --apple-id <your Apple ID> --team-id 33JAVP3L8P
+xcrun notarytool store-credentials portacap-notary --apple-id <your Apple ID> --team-id <your team id>
 packaging/macos/notarize.sh dist portacap-notary    # submits, waits, staples, re-zips
 ```
 
@@ -62,9 +62,14 @@ cargo test --workspace                                   # on a Mac
 cargo test                                               # anywhere: portable crates only
 ```
 
-Conventions and the rules for AI coding agents are in [`CLAUDE.md`](../CLAUDE.md).
+Code conventions (for people and AI coding agents) are in [`CLAUDE.md`](../CLAUDE.md).
 
-## Continuous integration (Gitea Actions)
+## Continuous integration
+
+On GitHub, `.github/workflows/ci.yml` runs format, clippy and tests on Linux and on a
+GitHub-hosted Apple Silicon Mac, and bundles an ad-hoc signed app. It uses no secrets.
+
+Release builds run on Gitea Actions instead.
 
 `.gitea/workflows/build.yml` runs two jobs:
 

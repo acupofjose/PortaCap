@@ -1,17 +1,5 @@
 # CLAUDE.md — PortaCap
 
-## Agent rule (mandatory)
-
-- ALL Claude Code agents AND subagents MUST use the **caveman** skill for every reply.
-  - Install once: `claude plugin marketplace add JuliusBrussee/caveman && claude plugin install caveman@caveman`
-    (or `npx skills add JuliusBrussee/caveman`). Turn it on with `/caveman`.
-  - When spawning a subagent, the task prompt MUST begin with:
-    "Use the caveman skill for all replies."
-  - Every agent definition in `.claude/agents/*.md` MUST say: "Always use the caveman skill."
-- Caveman changes **agent chat style only**. It does NOT apply to code, identifiers, comments,
-  doc comments, commit messages, PR descriptions, README/docs, or error strings shown to users.
-  Those stay full, clear, human-readable English.
-
 ## Project facts
 
 - Spec: `docs/SPEC.md`. Decisions and their reasons: `docs/DECISIONS.md`. What works and

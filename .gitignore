@@ -4,3 +4,5 @@
 .DS_Store
 # Local Claude Code settings may hold personal paths or tokens.
 .claude/settings.local.json
+# Personal agent instructions; Claude Code reads it, git does not.
+CLAUDE.local.md

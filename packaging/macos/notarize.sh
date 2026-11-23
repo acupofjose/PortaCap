@@ -8,7 +8,7 @@
 # "Developer ID Application" identity (not ad-hoc). The keychain profile holds your Apple
 # credentials and is created once, by you, because it needs an app-specific password:
 #   xcrun notarytool store-credentials portacap-notary \
-#       --apple-id <your Apple ID> --team-id 33JAVP3L8P
+#       --apple-id <your Apple ID> --team-id <your team id>
 # (it prompts for the app-specific password from appleid.apple.com).
 #
 # After stapling, the zip is rebuilt so the ticket travels with the download and

@@ -1,0 +1,64 @@
+# GitHub Actions: checks the portable crates on Linux, and builds and tests the whole
+# workspace on a GitHub-hosted Apple Silicon Mac. Nothing here signs, notarizes or
+# publishes, and no secrets are used, so it is safe to run on pull requests from forks.
+# Release builds (Developer ID signing, notarization) live in .gitea/workflows/build.yml.
+
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  portable-crates:
+    name: Portable crates (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Format
+        run: cargo fmt --all --check
+      # `default-members` in Cargo.toml limits these to the platform-free crates.
+      - name: Lint
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Test
+        run: cargo test
+      - name: Hardware-test log checker
+        run: python3 -m unittest discover tools/hwtest
+
+  macos-app:
+    name: App (macOS, Apple Silicon)
+    runs-on: macos-14
+    needs: portable-crates
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Lint (whole workspace)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test (whole workspace)
+        run: cargo test --workspace
+      - name: Build and bundle (ad-hoc signature)
+        run: |
+          cargo build --release -p portacap-app
+          packaging/macos/bundle.sh target/release/portacap dist

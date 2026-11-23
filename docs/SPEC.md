@@ -202,4 +202,3 @@ Acceptance criteria and progress: `STATUS.md`.
 - Audio: github.com/ToadKing/mono-to-stereo; github.com/kunichiko/MS2109-mono-to-stereo-mac;
   github.com/A-Dunstan/ms2109_stereo_patch; docs.rs/cpal; github.com/RustAudio/cpal/issues/1427.
 - Mac: support.apple.com (MacBook Pro M5 specs); Apple Info.plist key reference.
-- Caveman skill: github.com/JuliusBrussee/caveman.
