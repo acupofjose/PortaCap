@@ -117,6 +117,8 @@ impl RunningStreams {
     }
 }
 
+/// Opens the input (or test tone) and the default output, joined by a lock-free ring.
+/// Runs on the audio thread; the returned streams must stay alive there.
 fn build_streams(
     source: &AudioSource,
     control: &PassthroughControl,
@@ -148,6 +150,9 @@ fn build_streams(
     Ok(RunningStreams { _input: input_stream, _output: output_stream, tone_feeder, description })
 }
 
+/// Opens the named input. Its callback fixes known descriptor bugs, converts to
+/// stereo f32 and pushes into the ring without blocking or allocating.
+/// Returns the stream and the input's real sample rate.
 fn build_input_stream(
     host: &cpal::Host,
     device_name: &str,
@@ -161,6 +166,11 @@ fn build_input_stream(
         .ok_or_else(|| AudioError::InputNotFound(device_name.to_string()))?;
     let supported = device.default_input_config().map_err(AudioError::backend)?;
     let channels = usize::from(supported.channels());
+    // A zero-channel config would make the chunking below panic inside the audio
+    // callback, which aborts the process. Refuse it here instead.
+    if channels == 0 {
+        return Err(AudioError::Backend(format!("audio input \"{device_name}\" has no channels")));
+    }
     let mut fixer = InputFixer::new(quirk, channels);
     let real_rate_hz = fixer.output_sample_rate(supported.sample_rate().0);
     let config = StreamConfig {
@@ -208,6 +218,8 @@ fn build_input_stream(
     Ok((stream, real_rate_hz))
 }
 
+/// Opens the default output. Its callback pulls from the ring, resamples with drift
+/// correction to keep the ring near its target depth, and applies volume.
 fn build_output_stream(
     device: &cpal::Device,
     consumer: Consumer<StereoFrame>,
@@ -220,6 +232,10 @@ fn build_output_stream(
             "{:?}",
             supported.sample_format()
         )));
+    }
+    // `render` walks the buffer in chunks of `channels`; zero would panic in the callback.
+    if supported.channels() == 0 {
+        return Err(AudioError::Backend("the audio output has no channels".into()));
     }
     let output_rate_hz = supported.sample_rate().0;
     let config = StreamConfig {
@@ -329,6 +345,7 @@ fn spawn_tone_feeder(
     Ok((keep_running, feeder))
 }
 
+/// Our preferred callback size, clamped to what the device allows.
 fn preferred_buffer_size(supported: &SupportedBufferSize) -> BufferSize {
     match supported {
         SupportedBufferSize::Range { min, max } => {

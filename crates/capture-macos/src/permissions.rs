@@ -51,6 +51,8 @@ pub fn request_camera_and_microphone(on_done: impl FnOnce(bool, bool) + Send + '
     });
 }
 
+/// The current camera or microphone permission, without prompting the user.
+/// Unknown future statuses count as denied, the safe reading.
 fn access_for(media_type: &NSString) -> AccessState {
     // SAFETY: `media_type` is a valid AVMediaType constant.
     let status = unsafe { AVCaptureDevice::authorizationStatusForMediaType(media_type) };

@@ -36,6 +36,8 @@ impl std::fmt::Display for UsbIds {
     }
 }
 
+/// The decimal number right after `marker` in `text`, e.g. `21325` after
+/// `"VendorID_"` in an AVFoundation model id. `None` if absent or too large for `u16`.
 fn number_after(text: &str, marker: &str) -> Option<u16> {
     let start = text.find(marker)? + marker.len();
     let digits: String = text[start..].chars().take_while(char::is_ascii_digit).collect();

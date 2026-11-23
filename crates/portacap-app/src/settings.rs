@@ -9,6 +9,11 @@ use std::path::PathBuf;
 use capture_core::{NegotiationPreferences, SavedMode};
 use serde::{Deserialize, Serialize};
 
+/// Lowest frame-rate ceiling accepted from the settings file.
+const MIN_REFRESH_HZ: f64 = 24.0;
+/// Highest frame-rate ceiling accepted from the settings file (fastest panels today).
+const MAX_REFRESH_HZ: f64 = 500.0;
+
 /// Everything PortaCap remembers between launches.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -91,25 +96,50 @@ impl Settings {
     /// Loads settings, falling back to defaults on any problem.
     pub fn load() -> Self {
         let Some(path) = settings_path() else { return Self::default() };
-        match std::fs::read_to_string(&path) {
+        let loaded = match std::fs::read_to_string(&path) {
             Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
                 tracing::warn!(%error, path = %path.display(), "ignoring unreadable settings");
                 Self::default()
             }),
             Err(_) => Self::default(),
+        };
+        loaded.sanitized()
+    }
+
+    /// Replaces numbers no UI control could have produced with their defaults.
+    ///
+    /// The file is plain JSON that anyone can edit by hand. A refresh ceiling of 0 or
+    /// 1e300, or a volume of 50, must not reach the mode negotiation or the audio gain.
+    #[must_use]
+    pub fn sanitized(mut self) -> Self {
+        let defaults = Self::default();
+        if !self.volume.is_finite() || !(0.0..=1.0).contains(&self.volume) {
+            self.volume = defaults.volume;
         }
+        if !self.display_refresh_hz.is_finite()
+            || !(MIN_REFRESH_HZ..=MAX_REFRESH_HZ).contains(&self.display_refresh_hz)
+        {
+            self.display_refresh_hz = defaults.display_refresh_hz;
+        }
+        self
     }
 
     /// Saves settings. Failures are logged; losing a preference is not
     /// worth interrupting a game for.
+    ///
+    /// Writes to a temporary file next to the real one and renames it over, so a crash
+    /// or full disk mid-write leaves the old settings intact instead of a cut-off file.
     pub fn save(&self) {
         let Some(path) = self.file.clone().or_else(settings_path) else { return };
+        let temporary_path = path.with_extension("json.tmp");
         let result = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| {
             let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-            std::fs::write(&path, text)
+            std::fs::write(&temporary_path, text)?;
+            std::fs::rename(&temporary_path, &path)
         });
         if let Err(error) = result {
             tracing::warn!(%error, path = %path.display(), "could not save settings");
+            let _ = std::fs::remove_file(&temporary_path);
         }
     }
 
@@ -149,6 +179,36 @@ mod tests {
         let loaded: Settings = serde_json::from_str(r#"{ "volume": 0.3 }"#).expect("valid json");
         assert!((loaded.volume - 0.3).abs() < f32::EPSILON);
         assert_eq!(loaded.scaling_mode, "fit");
+    }
+
+    #[test]
+    fn out_of_range_numbers_fall_back_to_defaults() {
+        let loaded: Settings =
+            serde_json::from_str(r#"{ "volume": 50.0, "display_refresh_hz": 0.0 }"#)
+                .expect("valid json");
+        let sanitized = loaded.sanitized();
+        let defaults = Settings::default();
+        assert!((sanitized.volume - defaults.volume).abs() < f32::EPSILON);
+        assert!((sanitized.display_refresh_hz - defaults.display_refresh_hz).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn in_range_numbers_are_kept() {
+        let loaded = Settings { volume: 0.25, display_refresh_hz: 60.0, ..Settings::default() };
+        let sanitized = loaded.sanitized();
+        assert!((sanitized.volume - 0.25).abs() < f32::EPSILON);
+        assert!((sanitized.display_refresh_hz - 60.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn save_replaces_the_file_and_leaves_no_temporary() {
+        let directory = std::env::temp_dir().join(format!("portacap-test-{}", std::process::id()));
+        let path = directory.join("settings.json");
+        let settings = Settings { file: Some(path.clone()), ..Settings::default() };
+        settings.save();
+        assert!(path.exists());
+        assert!(!path.with_extension("json.tmp").exists());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

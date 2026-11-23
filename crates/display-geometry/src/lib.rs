@@ -184,6 +184,8 @@ fn integer_scale(video: Size, window: Size, scale_factor: f32) -> Option<Size> {
     })
 }
 
+/// Places a rectangle of `size` in the middle of `window`. Negative offsets are fine:
+/// they mean the picture overflows the window (fill and 1:1 modes).
 fn centre(size: Size, window: Size) -> Rect {
     Rect {
         x: (window.width - size.width) / 2.0,

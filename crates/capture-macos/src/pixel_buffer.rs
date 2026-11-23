@@ -114,6 +114,10 @@ impl PixelBuffer {
             return (0, 0);
         }
         let width = self.width();
+        // The plane holds exactly `rows * bytes_per_row` bytes. A USB device is outside our
+        // control, so every read below is checked against this instead of trusting that
+        // `width` and the pixel layout agree with the row stride.
+        let Some(plane_length) = rows.checked_mul(bytes_per_row) else { return (0, 0) };
         let mut luma_total: u32 = 0;
         // FNV-1a: tiny, fast, and good enough to tell two frames apart.
         let mut fingerprint: u64 = 0xcbf2_9ce4_8422_2325;
@@ -121,9 +125,15 @@ impl PixelBuffer {
             let row = (sample_row * 2 + 1) * rows / (SAMPLE_ROWS * 2);
             for sample_column in 0..SAMPLE_COLUMNS {
                 let column = (sample_column * 2 + 1) * width / (SAMPLE_COLUMNS * 2);
-                let offset = row * bytes_per_row + column * bytes_per_pixel;
-                // SAFETY: `row < rows` and `column * bytes_per_pixel < bytes_per_row`
-                // for the formats above, so `offset` is inside the locked plane.
+                let column_offset = column * bytes_per_pixel;
+                let offset = row * bytes_per_row + column_offset;
+                // An unexpected layout (stride narrower than the width suggests) would
+                // otherwise read past the plane; skip such samples instead.
+                if column_offset >= bytes_per_row || offset >= plane_length {
+                    continue;
+                }
+                // SAFETY: the check above keeps `offset` inside the locked plane of
+                // `plane_length` bytes starting at `base`.
                 let value = unsafe { *base.cast::<u8>().add(offset) };
                 luma_total += u32::from(value);
                 fingerprint = (fingerprint ^ u64::from(value)).wrapping_mul(0x0100_0000_01b3);

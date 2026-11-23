@@ -120,6 +120,9 @@ struct LiveSession {
     _queue: dispatch2::DispatchRetained<DispatchQueue>,
 }
 
+/// Opens the device, attaches our frame delegate and locks the requested format and
+/// frame rate. Runs on the session thread; see the module header for why the order
+/// of these steps matters.
 fn configure_and_start(
     request: &CaptureRequest,
     sinks: CaptureSinks,
@@ -168,6 +171,7 @@ fn configure_and_start(
     Ok((LiveSession { session, _delegate: delegate, _queue: queue }, report))
 }
 
+/// Adds the capture device as the session's input. Fails when another app holds it.
 fn add_device_input(
     session: &AVCaptureSession,
     device: &AVCaptureDevice,
@@ -191,6 +195,7 @@ fn add_device_input(
     Ok(())
 }
 
+/// Adds an NV12 video output that hands every frame to `delegate` on `queue`.
 fn add_video_output(
     session: &AVCaptureSession,
     delegate: &VideoSampleDelegate,
@@ -236,11 +241,13 @@ fn output_video_settings() -> Retained<NSDictionary<NSString, AnyObject>> {
     )
 }
 
+/// The user-readable text of an `NSError`.
 fn describe_error(error: &NSError) -> String {
     // SAFETY: plain property read on a live error object.
     unsafe { error.localizedDescription() }.to_string()
 }
 
+/// Compares what the device is really doing with what we asked for.
 fn build_report(device: &AVCaptureDevice, requested: &ModeChoice) -> StartReport {
     match active_mode(device) {
         Some((active_mode, active_fps)) => {

@@ -176,6 +176,8 @@ impl SignalReport {
     }
 }
 
+/// Classifies the picture: not capturing, frames stopped, black (likely HDCP or a
+/// sleeping console), or live. Black is only judged after enough frames to average.
 fn presence_from(cadence: &CadenceSnapshot, is_capturing: bool) -> SignalPresence {
     if !is_capturing {
         return SignalPresence::NotCapturing;
@@ -192,6 +194,7 @@ fn presence_from(cadence: &CadenceSnapshot, is_capturing: bool) -> SignalPresenc
     SignalPresence::Live
 }
 
+/// Short wording of `presence` for the signal panel.
 fn presence_text(presence: SignalPresence) -> &'static str {
     match presence {
         SignalPresence::NotCapturing => "not capturing",

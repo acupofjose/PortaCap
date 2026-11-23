@@ -161,6 +161,7 @@ impl CadenceTracker {
     }
 }
 
+/// Population standard deviation; 0 for fewer than two values.
 fn standard_deviation(values: &[f64]) -> f64 {
     if values.len() < 2 {
         return 0.0;
@@ -171,6 +172,8 @@ fn standard_deviation(values: &[f64]) -> f64 {
     variance.sqrt()
 }
 
+/// The nearest-rank 95th percentile, or `None` for no values.
+/// Sorts a copy, so call it for snapshots, not per frame.
 fn percentile_95(values: &VecDeque<u64>) -> Option<u64> {
     if values.is_empty() {
         return None;

@@ -66,6 +66,7 @@ pub fn read_usb_speed(location: UsbLocation) -> Option<UsbSpeed> {
     found
 }
 
+/// Walks every USB device in `iterator` until one matches `location`.
 fn find_speed(iterator: u32, location: UsbLocation) -> Option<UsbSpeed> {
     loop {
         // SAFETY: `iterator` is a live IOKit iterator.
@@ -82,6 +83,8 @@ fn find_speed(iterator: u32, location: UsbLocation) -> Option<UsbSpeed> {
     }
 }
 
+/// The link speed of `entry`, if it is the device at `location` (same port, vendor
+/// and product). Matching all three avoids reading a neighbouring device's speed.
 fn speed_if_same_device(entry: u32, location: UsbLocation) -> Option<UsbSpeed> {
     let same_device = registry_number(entry, "locationID")? == i64::from(location.location_id)
         && registry_number(entry, "idVendor")? == i64::from(location.vendor_id)

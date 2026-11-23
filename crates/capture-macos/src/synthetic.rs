@@ -100,6 +100,8 @@ pub fn start_fake_capture(
     Ok((RunningCapture::new(stop_sender, worker), report))
 }
 
+/// The fake device's frame loop: draws and delivers frames at `fps` until told to
+/// stop, imitating the chosen scenario (black picture, repeats, unplug).
 fn run_fake_device(
     scenario: Scenario,
     width: usize,
@@ -186,6 +188,7 @@ fn render_frame(
     Some(buffer)
 }
 
+/// A new, empty IOSurface-backed NV12 full-range pixel buffer, or `None` on failure.
 fn create_nv12_buffer(width: usize, height: usize) -> Option<PixelBuffer> {
     // `{ kCVPixelBufferIOSurfacePropertiesKey: {} }` asks for IOSurface
     // backing, which GPUI's Metal path needs. NSDictionary and CFDictionary

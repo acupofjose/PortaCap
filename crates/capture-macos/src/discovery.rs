@@ -35,6 +35,8 @@ pub(crate) fn find_device(unique_id: &str) -> Option<Retained<AVCaptureDevice>> 
     unsafe { AVCaptureDevice::deviceWithUniqueID(&unique_id) }
 }
 
+/// Video devices of type `AVCaptureDeviceTypeExternal` (USB cameras and capture
+/// cards) that AVFoundation sees now. Empty before macOS 14.
 fn external_video_devices() -> Retained<NSArray<AVCaptureDevice>> {
     let (Some(external), Some(video)) =
         (apple_strings::device_type_external(), apple_strings::media_type_video())
@@ -56,6 +58,7 @@ fn external_video_devices() -> Retained<NSArray<AVCaptureDevice>> {
     unsafe { discovery.devices() }
 }
 
+/// Copies the properties PortaCap needs out of a live `AVCaptureDevice`.
 fn describe(device: &AVCaptureDevice) -> CaptureDevice {
     // SAFETY: plain property reads on a live device object.
     let (unique_id, model_id, name, manufacturer) = unsafe {

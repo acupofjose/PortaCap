@@ -152,6 +152,9 @@ pub fn looks_like_usb2_link(modes: &[VideoMode]) -> bool {
     fast_compressed && !fast_raw
 }
 
+/// The hand-picked mode, if the device still offers it with a range covering the
+/// saved frame rate. Only modes from the device's own list can be returned, so a
+/// stale or edited settings file can never ask AVFoundation for something unsupported.
 fn find_saved_mode(modes: &[VideoMode], saved: &SavedMode) -> Option<ModeChoice> {
     modes
         .iter()
@@ -224,6 +227,7 @@ impl ModeScore {
     }
 }
 
+/// How well GPUI can draw `format`; higher is better (see `FourCc::preference_rank`).
 fn rank_for_gpui(format: FourCc) -> u8 {
     format.preference_rank()
 }

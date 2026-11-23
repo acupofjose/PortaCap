@@ -38,6 +38,8 @@ pub fn find_matching_audio_device(
         .map(|(index, _)| index)
 }
 
+/// Lower-case words of a device name that can tell devices apart: generic words
+/// ("audio", "video", ...) are dropped and "usb2"/"usb3" become "usb".
 fn significant_words(name: &str) -> Vec<String> {
     name.split(|character: char| !character.is_alphanumeric())
         .filter(|word| !word.is_empty())
@@ -57,6 +59,8 @@ fn normalise_usb_word(word: String) -> String {
     if is_usb_version { "usb".to_string() } else { word }
 }
 
+/// How strongly two names look like the same physical device: 3 points per shared
+/// distinctive word, 1 per shared weak word.
 fn shared_word_score(video_words: &[String], audio_words: &[String]) -> u32 {
     video_words
         .iter()
