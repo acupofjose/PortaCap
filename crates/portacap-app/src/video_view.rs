@@ -1,8 +1,14 @@
 //! Draws the newest captured frame. A small leaf view on purpose: it is
 //! re-rendered for every frame, and notifying a leaf keeps GPUI from
 //! rebuilding the overlays 60 times a second.
+//!
+//! While frames are arriving the view redraws on every display refresh and takes the newest
+//! frame from the mailbox then, instead of redrawing the moment a frame arrives. A redraw off
+//! the display's beat can take the drawable the next refresh needs, which held UI animations
+//! (the settings sheet, button hovers) to 60 fps on a 120 Hz display while video played.
 
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use capture_core::{CadenceTracker, FourCc, FrameMailbox, monotonic_micros};
 use capture_macos::CapturedFrame;
@@ -10,6 +16,11 @@ use display_geometry::{AspectOverride, ScalingMode, Size, place_video};
 use gpui::{Context, IntoElement, ObjectFit, Render, Window, div, prelude::*, px, surface};
 
 use crate::frame_bridge::to_gpui_pixel_buffer;
+
+/// Keep redrawing on every display refresh for this long after the last new frame. Longer than
+/// any frame gap of a live source (a 24 fps source is 42 ms), so pacing never stops mid-stream;
+/// short enough that a stopped source lets the window go idle.
+const PACING_HOLD: Duration = Duration::from_millis(250);
 
 /// Shows frames from the capture mailbox, placed by the scaling mode.
 pub struct VideoView {
@@ -19,6 +30,8 @@ pub struct VideoView {
     /// redraw (resize, overlays) without waiting for the device.
     current_frame: Option<CapturedFrame>,
     has_warned_about_format: bool,
+    /// When a new frame was last taken from the mailbox.
+    last_new_frame_at: Option<Instant>,
     /// How the picture is fitted into the window.
     pub scaling_mode: ScalingMode,
     /// Forced picture shape, if any.
@@ -41,6 +54,7 @@ impl VideoView {
             cadence,
             current_frame: None,
             has_warned_about_format: false,
+            last_new_frame_at: None,
             scaling_mode,
             aspect_override,
             reserved_height: 0.0,
@@ -54,10 +68,17 @@ impl VideoView {
         let _ = self.frames.take();
     }
 
+    /// Whether the view is redrawing on every display refresh. Then a frame arriving needs no
+    /// wake-up: the next refresh picks it up.
+    pub fn is_paced(&self) -> bool {
+        self.last_new_frame_at.is_some_and(|at| at.elapsed() < PACING_HOLD)
+    }
+
     /// Takes the newest frame from the mailbox, if any, and records how long
     /// it waited between arriving and being drawn.
     fn pick_up_new_frame(&mut self) {
         let Some(frame) = self.frames.take() else { return };
+        self.last_new_frame_at = Some(Instant::now());
         let waited_micros = monotonic_micros().saturating_sub(frame.sample.arrival_micros);
         if let Ok(mut cadence) = self.cadence.lock() {
             cadence.record_paint_latency(waited_micros);
@@ -84,6 +105,9 @@ impl VideoView {
 impl Render for VideoView {
     fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         self.pick_up_new_frame();
+        if self.is_paced() {
+            window.request_animation_frame();
+        }
         let container = div().size_full().relative().bg(gpui::black());
         let Some(frame) = self.current_frame.clone() else { return container };
         if !self.is_drawable(&frame) {
