@@ -160,13 +160,12 @@ The sparse grid is still used, only for the repeat-frame fingerprint.
   start-up came too late, because Launch Services had already registered the name. Checked
   with screenshots of the menu bar before and after. Inside `PortaCap.app` the bundle's own
   `Info.plist` wins.
-- **Quitting:** ⌘Q closes the window, then quits, both deferred to the end of the current
-  update. Quitting with the window open logged "handling active status change for window:
-  window not found" for the user (AppKit reports the focus loss, GPUI queues it for the
-  window, and GPUI has dropped the window by the time the queue runs). A closed window has no
-  AppKit delegate left. The error did not reproduce here, so the fix is reasoned from GPUI's
-  code (`gpui-pre-macos` `window.rs`, `App::shutdown`) and not confirmed.
-- **Saved on close:** the player view saves the settings when it is released, which covers
+- **Quitting:** GPUI may log "handling active status change for window ...: window not found"
+  on ⌘Q. AppKit reports the window losing focus while the app terminates, after GPUI has let
+  go of the window. The app quits normally, so the line is ignored. Closing the window before
+  quitting was tried and did not stop it (2026-11-24), so it was taken out again.
+- **Saved on close:** the player view saves the settings when it is released (window closed or
+  app quit), which covers
   the window size (the restore size, so full screen is not saved) and anything changed since
   the last save.
 - **Stats overlay:** dragged by hand-tracked mouse events (down on the box, move and up on the
@@ -182,3 +181,6 @@ The sparse grid is still used, only for the repeat-frame fingerprint.
     `Cargo.lock` by `scripts/third_party_licenses.py` and checked in. CI checks it is current.
   - *About* shows version, commit, build date and profile (from `build.rs`), the macOS version,
     and the GPUI and gpui-kit versions, with a button to copy them for a bug report.
+- **Accessibility:** the player view, which holds keyboard focus, has an element id, the
+  `Application` role and a label. Without them GPUI logged that the focused element had no
+  accessibility node whenever assistive technology (VoiceOver, window managers) was active.

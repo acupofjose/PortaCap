@@ -481,14 +481,6 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-    /// Sends `action` to the window as a menu item or shortcut would, then lets deferred
-    /// work run.
-    fn dispatch(player: &TestPlayer, cx: &mut TestAppContext, action: impl gpui::Action) {
-        let mut visual = VisualTestContext::from_window(player.window.into(), cx);
-        visual.update(|window, cx| window.dispatch_action(Box::new(action), cx));
-        visual.run_until_parked();
-    }
-
     fn is_dialog_open(player: &TestPlayer, cx: &mut TestAppContext) -> bool {
         use gpui_kit::component::WindowExt;
         let mut visual = VisualTestContext::from_window(player.window.into(), cx);
@@ -512,24 +504,6 @@ mod tests {
             visual.update(gpui_kit::component::WindowExt::close_dialog);
             draw(&player, cx);
         }
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[gpui::test]
-    fn quit_closes_the_window_first_and_saves_settings(cx: &mut TestAppContext) {
-        let (player, path) = open_view(cx, "quit");
-        cx.update(crate::actions::register);
-        let window_size = gpui::size(gpui::px(1000.0), gpui::px(640.0));
-        VisualTestContext::from_window(player.window.into(), cx).simulate_resize(window_size);
-        draw(&player, cx);
-        dispatch(&player, cx, crate::actions::Quit);
-        drop(player);
-        cx.update(|_| {});
-        assert!(cx.update(|cx| cx.windows().is_empty()), "the window closed before quitting");
-        let text = std::fs::read_to_string(&path).expect("settings were saved");
-        let saved: Settings = serde_json::from_str(&text).expect("settings parse");
-        let saved_size = saved.window_size.expect("window size saved");
-        assert!((saved_size.width - 1000.0).abs() < 1.0, "{saved_size:?}");
         let _ = std::fs::remove_file(path);
     }
 

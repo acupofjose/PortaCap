@@ -57,28 +57,10 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("[", AudioEarlier, player),
         KeyBinding::new("shift-a", NextAudioInput, player),
     ]);
-    cx.on_action(|_: &Quit, cx: &mut App| quit(cx));
-}
-
-/// Closes every window, then quits.
-///
-/// Quitting with the window still open logged "handling active status change for window:
-/// window not found": while the app terminates, AppKit tells the window it lost focus, GPUI
-/// queues that news for the window, and GPUI has already dropped the window by the time the
-/// queue runs. A window closed first has no AppKit delegate left to send it. Closing it also
-/// drops the player view, which saves the window size and other settings.
-///
-/// Deferred because ⌘Q arrives while GPUI is updating the window, and a window cannot be
-/// updated (here: closed) again from inside its own update.
-fn quit(cx: &mut App) {
-    cx.defer(|cx| {
-        for window in cx.windows() {
-            if let Err(error) = window.update(cx, |_, window, _| window.remove_window()) {
-                tracing::warn!(%error, "could not close the window before quitting");
-            }
-        }
-        cx.quit();
-    });
+    // GPUI may log "handling active status change for window ...: window not found" while
+    // quitting: AppKit reports the window losing focus after GPUI has let go of it. It is
+    // harmless; closing the window first did not stop it (D-016).
+    cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
 }
 
 /// Fills the macOS menu bar. Without this the app has no menus at all, and macOS shows

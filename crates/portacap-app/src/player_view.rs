@@ -800,6 +800,12 @@ impl Render for PlayerView {
             .children(toast);
 
         div()
+            // The player view has keyboard focus. Without an id and a role, assistive
+            // technology has no node to announce and GPUI logs that it fell back to the window.
+            // "Application" suits a view that handles its own keys.
+            .id("player")
+            .role(gpui::Role::Application)
+            .aria_label("PortaCap game picture")
             .key_context(PLAYER_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::toggle_full_screen))
