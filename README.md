@@ -5,7 +5,7 @@
 PortaCap lets you play your game console on your Mac. Plug in a USB HDMI capture device,
 connect your console to it, and PortaCap shows the picture and plays the sound with as little
 delay as it can. It works with common capture sticks and boxes, and runs on Macs with Apple
-silicon (macOS 14 or later).
+silicon (macOS 15 or later).
 
 ## Documentation
 

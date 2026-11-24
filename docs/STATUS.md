@@ -42,14 +42,24 @@ without a Mac**. So:
 | M5 | Inferred source fps (✅ tested); MS2130 HID probe | ⚠️ probe not implemented (D-007, on purpose); USB link speed from IOKit ✅ | ⚠️ USB speed read as USB 3 on the stick; HID probe not started |
 | M6 | Bundle, sign, TCC prompts | ✅ script | ⚠️ ad-hoc bundle builds, verifies and launches via LaunchServices; Developer ID signing, notarisation and the TCC prompt text not checked |
 
-## Settings panel
+## Settings sheet, title bar and status bar
 
-Press `,` (or `⌘,`, or click "⚙ Settings") to open a click-driven panel: capture device, video
-mode (or automatic), audio input (or automatic), scaling, aspect, frame-rate ceiling, compressed
-modes, mute, volume, audio delay, stats. Choices save to `settings.json` at once. Code:
-`settings_panel.rs` (drawing) and `player_view/panel_actions.rs` (what clicks do).
-Built and lint-clean; **not yet clicked through** (no UI automation here). The fake device
-lists one device, so device switching needs two real capture devices to test.
+Press `,` (or `⌘,`, or the gear in the title bar; in full screen the "Settings" button at the
+bottom left) to slide in the settings sheet from the left. Tabs: **Video** (capture device, video
+mode or automatic), **Picture** (scaling, aspect, frame-rate ceiling, compressed modes), **Audio**
+(audio input or automatic, sound, volume, delay), **Info** (stats overlay switch, device / HDMI
+signal / audio details, shortcuts). Choices save to `settings.json` at once. Esc, the ✕ or a
+click beside the sheet closes it. Code: `settings_sheet.rs` (drawing),
+`player_view/panel_actions.rs` (what clicks do), `player_view/chrome.rs` (opening the sheet).
+
+The title bar is gpui-kit's (`TitleBar`), drawn in a transparent macOS title area, with buttons
+for the status bar and settings; it is left out in full screen. The status bar (`I`, or the
+title-bar button; saved, on by default) replaces the old info panel: device · mode · USB link on
+the left, the first warning in the middle, picture state and audio on the right. The picture is
+placed in the space between the two bars (`VideoView::reserved_height`).
+
+Known limit: while the sheet has keyboard focus, the player's single-key shortcuts (`,`, `F`,
+`I`...) do not reach the player; Esc closes the sheet first.
 
 ## Device testing log
 
@@ -69,14 +79,17 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
 - 2026-11-22, `hwtest av_sync`: **PASS on the checker**. The user could hear no difference between offsets of -10 to +15 ms, so the default of 0 stays (no best offset to record). Real finding: at -10 ms the audio buffer sank to about 5 ms and the output underran over 200 times (audible dropouts); at -5 ms there were none. The lowest offset is now -5 ms (a saved lower value is clamped on load). Larger steps (50-100 ms) would be needed to judge sync by eye; not tried.
 - 2026-11-22, `hwtest tcc`: first run FAIL only because the script gave the bundle an empty RUST_LOG (empty log); fixed. Second run **PASS**: camera NotDetermined -> Granted, capture started, audio running. User confirmed both prompts appeared, the icon showed, and the menu title read PortaCap. The bundle id is now com.acupofjose.portacap, so macOS asks for camera and microphone again on the next launch.
 - 2026-11-23, user report: a game at night was shown as "no picture" (black). Cause: the check averaged a few sample points. Fixed (D-013): the whole frame is scanned and only a frame with no pixel above near-black counts as blank. Fake-device runs: test card stays live, `black` is still detected. **Not yet re-checked on the real night scene.**
+- 2026-11-24, branch `spike/gpui-kit` (D-014): GPUI moved to `gpui-pre` 0.3.14 with gpui-kit 0.11.0; the settings panel uses kit buttons, button groups, switches and group boxes. Fake-device smoke run (release): 60.0 fps arriving, 0 underruns, arrival→draw p95 7.3 ms. Panel screenshot checked with the fake device. **Not yet checked:** real capture stick, integer-scaling crispness with the re-applied shader patch, pointer hiding in full screen (now via `NSCursor`), clicking each control, bundle and TCC prompts on macOS 15.
+- 2026-11-24, same branch: settings moved to a gpui-kit sheet on the left with tabs, the info panel became a status bar (`I`), and the title bar is gpui-kit's. Fake-device screenshots checked with the sheet open and closed; the user clicked device switching in the first kit panel and it worked. **Not yet checked:** clicking each control in the sheet, the title-bar buttons, dragging the window by the new title bar, full screen without the title bar.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
-  Terminal, allow the camera prompt, then open the settings panel (`,`) and pick a camera.
+  Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.
 
 ## Known gaps
 
+- UI animations (sheet slide, hovers) run at about 60 fps while video plays, and at 120 fps on a ProMotion display without video (measured 2026-11-24 with the fake device: median frame gap 16.6 ms vs 8.4 ms during the sheet slide). Render cost is not the cause (player view about 25 µs, sheet about 45 µs per frame). Asking the `CAMetalDisplayLink` for 120 Hz (`preferredFrameRateRange`) did not change it. Next suspect: each video frame wakes a redraw off the display's beat (`spawn_video_waker` → `cx.notify`), which may take the drawable the next display tick needs. The test (draw on every display tick with `request_animation_frame` and read the mailbox there) was not finished.
 - The pointer hides after 2 s without movement in full screen (`CursorStyle::None`). Built, **not yet seen** in full screen.
-- Integer scaling samples brightness nearest-neighbour through a patched GPUI shader (D-012, `vendor/gpui`). It compiles and the app runs with it, but the crispness has **not been checked by eye** yet.
+- Integer scaling samples brightness nearest-neighbour through a patched GPUI shader (D-012, now `vendor/gpui-pre-apple`). It compiles and the app runs with it, but the crispness has **not been checked by eye** yet.
 - USB link speed is read from IOKit for USB cameras (`capture-macos/src/usb_speed.rs`); the mode-list guess is only a fallback.
 - The fake device draws its test card on the CPU; in debug builds it may run below 60 fps.
   Use `--release` for timing checks.

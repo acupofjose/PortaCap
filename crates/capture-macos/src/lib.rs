@@ -29,6 +29,7 @@ mod format_query;
 mod hotplug;
 mod permissions;
 mod pixel_buffer;
+mod pointer;
 mod sample_delegate;
 mod session;
 mod synthetic;
@@ -45,6 +46,7 @@ pub use permissions::{
     AccessState, camera_access, microphone_access, request_camera_and_microphone,
 };
 pub use pixel_buffer::PixelBuffer;
+pub use pointer::hide_pointer_until_mouse_moves;
 pub use session::{CaptureRequest, RunningCapture, StartReport, start_capture};
 pub use synthetic::{
     FAKE_DEVICE_ID, fake_device, fake_device_modes, fake_devices, start_fake_capture,

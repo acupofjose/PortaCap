@@ -64,6 +64,7 @@ pub fn register_menus(cx: &mut App) {
     cx.set_menus(vec![
         Menu {
             name: "PortaCap".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Settings…", ToggleSettings),
                 MenuItem::separator(),
@@ -74,6 +75,7 @@ pub fn register_menus(cx: &mut App) {
         },
         Menu {
             name: "Video".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Next Capture Device", NextDevice),
                 MenuItem::action("Next Video Mode", NextVideoMode),
@@ -85,6 +87,7 @@ pub fn register_menus(cx: &mut App) {
         },
         Menu {
             name: "Audio".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Mute / Unmute", ToggleMute),
                 MenuItem::action("Volume Up", VolumeUp),
@@ -97,20 +100,21 @@ pub fn register_menus(cx: &mut App) {
         },
         Menu {
             name: "View".into(),
+            disabled: false,
             items: vec![
                 MenuItem::action("Full Screen", ToggleFullScreen),
                 MenuItem::action("Stats Overlay", ToggleStats),
-                MenuItem::action("Info Panel", ToggleInfo),
+                MenuItem::action("Status Bar", ToggleInfo),
             ],
         },
     ]);
 }
 
-/// Shortcut list for the info panel.
+/// Shortcut list for the settings sheet's Info tab.
 pub const SHORTCUT_HELP: &[(&str, &str)] = &[
     ("F / ⌃⌘F", "full screen (Esc leaves)"),
     ("Tab", "stats overlay"),
-    ("I", "this panel"),
+    ("I", "status bar: device, mode, signal, audio"),
     (",  / ⌘,", "settings: pick device, mode, audio input"),
     ("S / A", "scaling mode / aspect"),
     ("D", "next capture device"),

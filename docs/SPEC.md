@@ -155,7 +155,7 @@ may brick the stick.
 ## 11. Packaging
 
 Info.plist with `NSCameraUsageDescription`, `NSMicrophoneUsageDescription` (macOS kills the
-app without the camera string), `LSMinimumSystemVersion` 14.0, stable bundle id. Hardened
+app without the camera string), `LSMinimumSystemVersion` 15.0, stable bundle id. Hardened
 runtime with `com.apple.security.device.camera` and `.audio-input` entitlements. Ad-hoc sign
 for local use; Developer ID + notarization to share. Test the *bundled* app: a `cargo run`
 binary inherits the terminal's camera permission and hides TCC bugs.

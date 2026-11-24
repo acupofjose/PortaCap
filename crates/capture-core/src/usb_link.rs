@@ -37,7 +37,7 @@ impl UsbSpeed {
         matches!(self, Self::Low | Self::Full | Self::High)
     }
 
-    /// Text for the info panel.
+    /// Text for the status bar and the settings sheet's Info tab.
     pub fn label(self) -> &'static str {
         match self {
             Self::Low => "USB 1.0 (1.5 Mb/s)",

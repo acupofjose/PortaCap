@@ -292,7 +292,7 @@ STEPS = {
     ),
     "usb2": (
         "USB 2 link detection (M5)",
-        "Plug the stick into a USB 2 port or a USB 2 hub. Wait for the picture and for any USB 2 warning in the info panel (press I). Quit with Cmd-Q.",
+        "Plug the stick into a USB 2 port or a USB 2 hub. Wait for the picture and for any USB 2 warning in the status bar (press I if it is hidden). Quit with Cmd-Q.",
         check_usb2,
     ),
     "av_sync": (

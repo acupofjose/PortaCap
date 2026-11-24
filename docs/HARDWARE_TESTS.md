@@ -44,7 +44,7 @@ message), `stats`, `fullscreen`, `pointer`, `audio_quirk`. Code: `player_view/te
 | `signal` | M4 HDCP / no-signal help screen | unplug HDMI (or console off) 10 s, restore | help text appeared and was useful |
 | `fullscreen` | M4 full screen, pointer hide | F, keep still 5 s, move, Esc | |
 | `drift` | M3 drift control over time | leave running 10 min with sound | no audible glitches |
-| `usb2` | M5 USB link detection | plug into a USB 2 port or hub | the warning text in the info panel (I) |
+| `usb2` | M5 USB link detection | plug into a USB 2 port or hub | the warning text in the status bar (I) |
 | `av_sync` | M3 A/V offset keys | `]` ×3, `[` ×6, `]` ×3 on a clap or beep | which offset looks best (note it in STATUS) |
 | `scaling` | M4 scaling modes, GPUI patch D-012 | S ×5, A ×3 | **Integer mode looks crisp**, others smooth |
 | `mode_lock` | M2 mode lock / automatic | V ×3, then Shift-V | |

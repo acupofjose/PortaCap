@@ -1,19 +1,19 @@
-//! What the settings panel's buttons do, and the data they are drawn from.
+//! What the settings sheet's buttons do, and the data they are drawn from.
 //!
 //! Kept apart from `player_view.rs` so that file stays about the window itself.
 //! The keyboard shortcuts and the panel share these methods, so a device or
 //! mode switch behaves the same however it was asked for.
 
 use capture_core::ModeChoice;
-use gpui::Context;
+use gpui::{App, Context};
 
 use super::PlayerView;
 use crate::settings::SavedModeSetting;
-use crate::settings_panel::{DeviceRow, PanelAction, PanelData};
+use crate::settings_sheet::{DeviceRow, PanelAction, PanelData};
 
 impl PlayerView {
     /// Copies what the panel shows out of the view.
-    pub(super) fn panel_data(&self, cx: &Context<Self>) -> PanelData {
+    pub(crate) fn panel_data(&self, cx: &App) -> PanelData {
         let audio_inputs = if self.fake_scenario.is_some() {
             Vec::new()
         } else {
@@ -23,11 +23,7 @@ impl PlayerView {
     }
 
     /// Like [`Self::panel_data`], with the audio input list given (tests supply their own).
-    pub(super) fn panel_data_with_audio(
-        &self,
-        audio_inputs: Vec<String>,
-        cx: &Context<Self>,
-    ) -> PanelData {
+    pub(super) fn panel_data_with_audio(&self, audio_inputs: Vec<String>, cx: &App) -> PanelData {
         let video = self.video_view.read(cx);
         let active = self.active.as_ref();
         PanelData {
@@ -60,10 +56,11 @@ impl PlayerView {
             is_muted: self.audio_control.is_muted(),
             av_offset_ms: self.audio_control.av_offset_ms(),
             show_stats: self.show_stats,
+            details: self.detail_sections(),
         }
     }
 
-    /// Carries out one click in the settings panel.
+    /// Carries out one click in the settings sheet.
     pub(crate) fn apply_panel_action(&mut self, action: PanelAction, cx: &mut Context<Self>) {
         match action {
             PanelAction::SelectDevice(unique_id) => self.select_device(&unique_id, cx),
@@ -82,7 +79,6 @@ impl PlayerView {
                 self.show_stats = !self.show_stats;
                 self.save_view_settings(cx);
             }
-            PanelAction::Close => self.open_panel = None,
         }
         cx.notify();
     }
@@ -220,14 +216,22 @@ mod tests {
     use capture_macos::FAKE_DEVICE_ID;
     use display_geometry::{AspectOverride, ScalingMode};
     use fake_capture::Scenario;
-    use gpui::{TestAppContext, WindowHandle};
+    use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, Window, WindowHandle};
+    use gpui_kit::base::Root;
+    use gpui_kit::component::WindowExt;
 
     use super::*;
-    use crate::player_view::OpenPanel;
     use crate::settings::Settings;
+    use crate::settings_sheet::SettingsTab;
+
+    /// A player view inside gpui-kit's root view, as `main` opens it, so sheets can be shown.
+    struct TestPlayer {
+        window: WindowHandle<Root>,
+        view: Entity<PlayerView>,
+    }
 
     /// Opens a view on the fake devices, silent, saving to a temporary file.
-    fn open_view(cx: &mut TestAppContext, name: &str) -> (WindowHandle<PlayerView>, PathBuf) {
+    fn open_view(cx: &mut TestAppContext, name: &str) -> (TestPlayer, PathBuf) {
         let path =
             std::env::temp_dir().join(format!("portacap-{}-{name}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
@@ -237,35 +241,73 @@ mod tests {
             is_muted: true,
             ..Settings::default()
         };
-        let window = cx
-            .add_window(|window, cx| PlayerView::new(settings, Some(Scenario::Normal), window, cx));
+        // The fake device delivers frames from its own thread, as a real one would. GPUI's
+        // test scheduler treats activity from other threads as an error unless told to allow it.
+        cx.executor().allow_parking();
+        // The settings sheet reads gpui-kit's theme, which `init` installs.
+        cx.update(gpui_kit::init);
+        let mut view = None;
+        let window = cx.add_window(|window, cx| {
+            let player = cx.new(|cx| PlayerView::new(settings, Some(Scenario::Normal), window, cx));
+            view = Some(player.clone());
+            Root::new(player, window, cx)
+        });
         cx.run_until_parked();
-        (window, path)
+        let view = view.expect("the window built its view");
+        (TestPlayer { window, view }, path)
     }
 
-    fn click(window: WindowHandle<PlayerView>, cx: &mut TestAppContext, action: PanelAction) {
-        window.update(cx, |view, _, cx| view.apply_panel_action(action, cx)).expect("view alive");
+    fn update<R>(
+        player: &TestPlayer,
+        cx: &mut TestAppContext,
+        f: impl FnOnce(&mut PlayerView, &mut Window, &mut Context<PlayerView>) -> R,
+    ) -> R {
+        player
+            .window
+            .update(cx, |_, window, cx| player.view.update(cx, |view, cx| f(view, window, cx)))
+            .expect("window alive")
+    }
+
+    fn click(player: &TestPlayer, cx: &mut TestAppContext, action: PanelAction) {
+        update(player, cx, |view, _, cx| view.apply_panel_action(action, cx));
         cx.run_until_parked();
     }
 
     fn read<R>(
-        window: WindowHandle<PlayerView>,
+        player: &TestPlayer,
         cx: &mut TestAppContext,
-        f: impl FnOnce(&PlayerView, &Context<PlayerView>) -> R,
+        f: impl FnOnce(&PlayerView, &App) -> R,
     ) -> R {
-        window.update(cx, |view, _, cx| f(view, cx)).expect("view alive")
+        update(player, cx, |view, _, cx| f(view, cx))
+    }
+
+    /// Draws one frame, runs what it deferred (such as showing or hiding the sheet) and lets
+    /// the sheet's slide-in finish, then draws again.
+    fn draw(player: &TestPlayer, cx: &mut TestAppContext) -> VisualTestContext {
+        let mut visual = VisualTestContext::from_window(player.window.into(), cx);
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual.run_until_parked();
+        visual.executor().advance_clock(std::time::Duration::from_secs(2));
+        visual.run_until_parked();
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual
+    }
+
+    fn is_sheet_shown(player: &TestPlayer, cx: &mut TestAppContext) -> bool {
+        let mut visual = VisualTestContext::from_window(player.window.into(), cx);
+        visual.update(WindowExt::has_active_sheet)
     }
 
     #[gpui::test]
     fn panel_lists_devices_and_switches_between_them(cx: &mut TestAppContext) {
-        let (window, path) = open_view(cx, "devices");
-        let data = read(window, cx, PlayerView::panel_data);
+        let (player, path) = open_view(cx, "devices");
+        let data = read(&player, cx, PlayerView::panel_data);
         assert_eq!(data.devices.len(), 2, "both fake devices are listed");
         assert_eq!(data.active_device_id.as_deref(), Some(FAKE_DEVICE_ID));
 
         let second_id = data.devices[1].unique_id.clone();
-        click(window, cx, PanelAction::SelectDevice(second_id.clone()));
-        let (active_id, last_id) = read(window, cx, |view, _| {
+        click(&player, cx, PanelAction::SelectDevice(second_id.clone()));
+        let (active_id, last_id) = read(&player, cx, |view, _| {
             (
                 view.active.as_ref().map(|active| active.device.unique_id.clone()),
                 view.settings.last_device_id.clone(),
@@ -278,31 +320,31 @@ mod tests {
 
     #[gpui::test]
     fn panel_locks_and_releases_a_video_mode(cx: &mut TestAppContext) {
-        let (window, path) = open_view(cx, "modes");
-        let data = read(window, cx, PlayerView::panel_data);
+        let (player, path) = open_view(cx, "modes");
+        let data = read(&player, cx, PlayerView::panel_data);
         assert!(data.modes.len() > 1, "the fake device offers several modes");
         assert!(!data.has_saved_mode);
 
         let other_index = (data.active_mode_index.unwrap_or(0) + 1) % data.modes.len();
-        click(window, cx, PanelAction::SelectMode(Some(other_index)));
-        let data = read(window, cx, PlayerView::panel_data);
+        click(&player, cx, PanelAction::SelectMode(Some(other_index)));
+        let data = read(&player, cx, PlayerView::panel_data);
         assert!(data.has_saved_mode);
         assert_eq!(data.active_mode_index, Some(other_index));
 
-        click(window, cx, PanelAction::SelectMode(None));
-        assert!(!read(window, cx, PlayerView::panel_data).has_saved_mode);
+        click(&player, cx, PanelAction::SelectMode(None));
+        assert!(!read(&player, cx, PlayerView::panel_data).has_saved_mode);
         let _ = std::fs::remove_file(path);
     }
 
     #[gpui::test]
     fn panel_changes_are_saved_to_the_settings_file(cx: &mut TestAppContext) {
-        let (window, path) = open_view(cx, "saved");
-        click(window, cx, PanelAction::SetScaling(ScalingMode::Integer));
-        click(window, cx, PanelAction::SetAspect(AspectOverride::Standard));
-        click(window, cx, PanelAction::SetRefreshCeiling(60.0));
-        click(window, cx, PanelAction::ToggleCompressedModes);
-        click(window, cx, PanelAction::ChangeVolume(0.25));
-        click(window, cx, PanelAction::ChangeAvOffset(15));
+        let (player, path) = open_view(cx, "saved");
+        click(&player, cx, PanelAction::SetScaling(ScalingMode::Integer));
+        click(&player, cx, PanelAction::SetAspect(AspectOverride::Standard));
+        click(&player, cx, PanelAction::SetRefreshCeiling(60.0));
+        click(&player, cx, PanelAction::ToggleCompressedModes);
+        click(&player, cx, PanelAction::ChangeVolume(0.25));
+        click(&player, cx, PanelAction::ChangeAvOffset(15));
 
         let text = std::fs::read_to_string(&path).expect("settings were written");
         let saved: Settings = serde_json::from_str(&text).expect("settings parse");
@@ -316,46 +358,62 @@ mod tests {
     }
 
     #[gpui::test]
-    fn settings_panel_opens_closes_and_excludes_the_info_panel(cx: &mut TestAppContext) {
-        let (window, path) = open_view(cx, "panels");
-        window.update(cx, |view, _, _| view.toggle_panel(OpenPanel::Info)).expect("view alive");
-        window.update(cx, |view, _, _| view.toggle_panel(OpenPanel::Settings)).expect("view alive");
-        assert!(read(window, cx, |view, _| view.open_panel == Some(OpenPanel::Settings)));
-        click(window, cx, PanelAction::Close);
-        assert!(read(window, cx, |view, _| view.open_panel.is_none()));
+    fn settings_sheet_opens_and_closes(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "sheet");
+        update(&player, cx, |view, _, _| view.set_settings_open(true));
+        draw(&player, cx);
+        assert!(is_sheet_shown(&player, cx), "the sheet follows is_settings_open");
+
+        update(&player, cx, |view, _, _| view.set_settings_open(false));
+        draw(&player, cx);
+        assert!(!is_sheet_shown(&player, cx));
         let _ = std::fs::remove_file(path);
     }
 
     #[gpui::test]
-    fn settings_panel_draws_with_every_section(cx: &mut TestAppContext) {
-        let (window, path) = open_view(cx, "draw");
-        click(window, cx, PanelAction::SelectDevice("dev.portacap.fake-device-b".into()));
-        window
-            .update(cx, |view, _, _| view.open_panel = Some(OpenPanel::Settings))
-            .expect("view alive");
-        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
-        // Drawing runs every `render` and builds each button; it panics on a bad layout.
-        visual.update(|window, cx| window.draw(cx).clear());
-        let drawn = read(window, cx, |view, _| view.open_panel == Some(OpenPanel::Settings));
-        assert!(drawn);
+    fn settings_sheet_draws_every_tab(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "tabs");
+        click(&player, cx, PanelAction::SelectDevice("dev.portacap.fake-device-b".into()));
+        update(&player, cx, |view, _, _| view.set_settings_open(true));
+        draw(&player, cx);
+        let content = update(&player, cx, |view, _, cx| view.settings_sheet_content(cx));
+        for tab in SettingsTab::ALL {
+            // Drawing runs every `render` and builds each control; it panics on a bad layout.
+            player
+                .window
+                .update(cx, |_, _, cx| {
+                    content.update(cx, |sheet, cx| sheet.show_tab(tab, cx));
+                })
+                .expect("window alive");
+            draw(&player, cx);
+        }
+        assert!(is_sheet_shown(&player, cx));
         let _ = std::fs::remove_file(path);
     }
 
     #[gpui::test]
-    fn settings_panel_is_laid_out_inside_the_window(cx: &mut TestAppContext) {
-        let (window, path) = open_view(cx, "layout");
-        window
-            .update(cx, |view, _, _| view.open_panel = Some(OpenPanel::Settings))
-            .expect("view alive");
-        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+    fn settings_sheet_is_laid_out_on_the_left_inside_the_window(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "layout");
+        update(&player, cx, |view, _, _| view.set_settings_open(true));
         let window_size = gpui::size(gpui::px(1280.0), gpui::px(720.0));
-        visual.simulate_resize(window_size);
-        visual.update(|window, cx| window.draw(cx).clear());
-        let bounds = visual.debug_bounds("settings-panel").expect("panel was laid out");
-        eprintln!("settings panel bounds: {bounds:?}");
+        VisualTestContext::from_window(player.window.into(), cx).simulate_resize(window_size);
+        let mut visual = draw(&player, cx);
+        let bounds = visual.debug_bounds("settings-sheet").expect("sheet was laid out");
         assert!(bounds.origin.x >= gpui::px(0.0) && bounds.origin.y >= gpui::px(0.0), "{bounds:?}");
-        assert!(bounds.right() <= window_size.width, "panel fits across: {bounds:?}");
-        assert!(bounds.bottom() <= window_size.height, "panel fits down: {bounds:?}");
+        assert!(bounds.right() <= window_size.width / 2.0, "sheet is on the left: {bounds:?}");
+        assert!(bounds.bottom() <= window_size.height, "sheet fits down: {bounds:?}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn status_bar_choice_is_saved(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "status-bar");
+        assert!(read(&player, cx, |view, _| view.settings.show_status_bar), "shown by default");
+        update(&player, cx, |view, _, _| view.toggle_status_bar_now());
+        draw(&player, cx);
+        let text = std::fs::read_to_string(&path).expect("settings were written");
+        let saved: Settings = serde_json::from_str(&text).expect("settings parse");
+        assert!(!saved.show_status_bar);
         let _ = std::fs::remove_file(path);
     }
 }

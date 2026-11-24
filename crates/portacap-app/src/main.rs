@@ -17,16 +17,14 @@ mod overlays;
 mod player_view;
 mod settings;
 #[cfg(target_os = "macos")]
-mod settings_panel;
+mod settings_sheet;
 #[cfg(target_os = "macos")]
 mod video_view;
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use gpui::{
-        App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px,
-        size,
-    };
+    use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+    use gpui_kit::component::TitleBar;
 
     init_logging();
     // Show "PortaCap", not the executable name "portacap", in the menu bar of unbundled runs.
@@ -36,19 +34,24 @@ fn main() {
         .ok()
         .map(|value| fake_capture::Scenario::from_setting(&value));
 
-    Application::new().run(move |cx: &mut App| {
+    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx: &mut App| {
+        gpui_kit::init(cx);
+        // Dark chrome around a video picture; the panel floats over the game.
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         actions::register(cx);
         actions::register_menus(cx);
         let bounds = Bounds::centered(None, size(px(1280.0), px(720.0)), cx);
+        // gpui-kit's title bar draws the title area itself; macOS keeps the window title
+        // (hidden) for the Window menu and Mission Control.
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
                 title: Some("PortaCap".into()),
-                ..TitlebarOptions::default()
+                ..TitleBar::title_bar_options()
             }),
-            ..WindowOptions::default()
+            ..TitleBar::window_options()
         };
-        let opened = cx.open_window(options, |window, cx| {
+        let opened = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| player_view::PlayerView::new(settings, fake_scenario, window, cx))
         });
         if let Err(error) = opened {

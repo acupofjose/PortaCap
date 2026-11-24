@@ -101,7 +101,7 @@ impl TestPattern {
         if column < self.width / 2 {
             return self.counter_colour(column, picture_index);
         }
-        if (column + row) % 2 == 0 { WHITE } else { BLACK }
+        if (column + row).is_multiple_of(2) { WHITE } else { BLACK }
     }
 
     /// A bar one-sixteenth of the width wide that crosses the screen in

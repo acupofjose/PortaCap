@@ -69,9 +69,10 @@ impl PlayerView {
         );
     }
 
-    /// Logs when the pointer hides or comes back in full screen.
-    pub(super) fn log_pointer_change(&mut self, is_hidden: bool) {
-        if self.was_pointer_hidden != is_hidden {
+    /// Logs when the pointer hides or comes back in full screen. Returns `true` on a change.
+    pub(super) fn log_pointer_change(&mut self, is_hidden: bool) -> bool {
+        let has_changed = self.was_pointer_hidden != is_hidden;
+        if has_changed {
             self.was_pointer_hidden = is_hidden;
             tracing::info!(
                 event = "pointer",
@@ -79,5 +80,6 @@ impl PlayerView {
                 "hwtest"
             );
         }
+        has_changed
     }
 }

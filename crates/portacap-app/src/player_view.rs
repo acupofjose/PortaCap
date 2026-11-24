@@ -16,8 +16,13 @@ use fake_capture::Scenario;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    AnyElement, ClickEvent, Context, CursorStyle, Entity, FocusHandle, IntoElement, MouseMoveEvent,
-    Render, Window, div, prelude::*,
+    AnyElement, ClickEvent, Context, Entity, FocusHandle, IntoElement, MouseMoveEvent, Render,
+    Window, div, prelude::*,
+};
+
+use gpui_kit::component::{
+    IconName, Sizable,
+    button::{Button, ButtonVariants},
 };
 
 use crate::actions::{self, PLAYER_CONTEXT};
@@ -25,9 +30,10 @@ use crate::capture_control::{self, ActiveCapture, AudioState, StartPlan};
 use crate::help_text;
 use crate::overlays;
 use crate::settings::Settings;
-use crate::settings_panel;
+use crate::settings_sheet::SettingsSheet;
 use crate::video_view::VideoView;
 
+mod chrome;
 mod panel_actions;
 mod telemetry;
 
@@ -60,16 +66,11 @@ enum BackgroundEvent {
     PermissionsAnswered,
 }
 
-/// Which large panel is open. Only one at a time, so they never cover each other.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum OpenPanel {
-    /// Device, mode, signal and shortcut information.
-    Info,
-    /// Clickable choices for device, mode, audio and picture.
-    Settings,
-}
-
 /// The root view.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "independent on/off facts about the window (starting, stats, sheet, pointer)"
+)]
 pub struct PlayerView {
     settings: Settings,
     focus_handle: FocusHandle,
@@ -89,8 +90,12 @@ pub struct PlayerView {
     dropped_frames_baseline: u64,
     status: Option<(String, Instant)>,
     show_stats: bool,
-    /// The big panel on screen, if any. Only one at a time.
-    open_panel: Option<OpenPanel>,
+    /// Whether the settings sheet should be on screen.
+    is_settings_open: bool,
+    /// Set when `is_settings_open` changed and the sheet on screen must follow.
+    needs_sheet_sync: bool,
+    /// The settings sheet's content view, kept so it remembers its tab.
+    settings_sheet: Option<Entity<SettingsSheet>>,
     /// When the mouse last moved over the window, for hiding the pointer in full screen
     /// and the settings button everywhere.
     last_mouse_move: Instant,
@@ -127,7 +132,7 @@ impl PlayerView {
             )
         });
         let focus_handle = cx.focus_handle();
-        focus_handle.focus(window);
+        focus_handle.focus(window, cx);
 
         let wake_video = spawn_video_waker(&video_view, cx);
         let background_events = spawn_event_loop(cx);
@@ -166,7 +171,9 @@ impl PlayerView {
             start_error: None,
             dropped_frames_baseline: 0,
             status: None,
-            open_panel: None,
+            is_settings_open: false,
+            needs_sheet_sync: false,
+            settings_sheet: None,
             last_mouse_move: Instant::now(),
             launched_at: Instant::now(),
             stats_log_interval: telemetry::stats_log_interval_from_env(),
@@ -402,11 +409,6 @@ impl PlayerView {
 
     // ----- small helpers ------------------------------------------------
 
-    /// Opens `panel`, or closes it if it is already the open one.
-    fn toggle_panel(&mut self, panel: OpenPanel) {
-        self.open_panel = if self.open_panel == Some(panel) { None } else { Some(panel) };
-    }
-
     fn show_status(&mut self, text: &str) {
         tracing::info!(event = "status", text, "hwtest");
         self.status = Some((text.to_string(), Instant::now()));
@@ -424,11 +426,7 @@ impl PlayerView {
     }
 
     fn signal_report(&self) -> SignalReport {
-        let snapshot = self
-            .cadence
-            .lock()
-            .map(|cadence| cadence.snapshot(monotonic_micros()))
-            .unwrap_or_default();
+        let snapshot = self.cadence_snapshot();
         let active_mode = self.active.as_ref().map(|active| &active.report.active_mode);
         let usb_ids = self.active.as_ref().and_then(|active| active.device.usb_ids);
         SignalReport::infer(
@@ -482,9 +480,9 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Escape closes the settings panel first, and only then leaves full screen.
-        if self.open_panel == Some(OpenPanel::Settings) {
-            self.open_panel = None;
+        // Escape closes the settings sheet first, and only then leaves full screen.
+        if self.is_settings_open {
+            self.set_settings_open(false);
             cx.notify();
         } else if window.is_fullscreen() {
             tracing::info!(event = "fullscreen", state = "leave", "hwtest");
@@ -498,7 +496,7 @@ impl PlayerView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.toggle_panel(OpenPanel::Settings);
+        self.set_settings_open(!self.is_settings_open);
         cx.notify();
     }
 
@@ -509,7 +507,7 @@ impl PlayerView {
     }
 
     fn toggle_info(&mut self, _: &actions::ToggleInfo, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_panel(OpenPanel::Info);
+        self.toggle_status_bar_now();
         cx.notify();
     }
 
@@ -650,11 +648,7 @@ impl PlayerView {
     }
 
     fn stats_lines(&self) -> Vec<String> {
-        let snapshot = self
-            .cadence
-            .lock()
-            .map(|cadence| cadence.snapshot(monotonic_micros()))
-            .unwrap_or_default();
+        let snapshot = self.cadence_snapshot();
         let mut lines = Vec::new();
         if let Some(active) = &self.active {
             lines.push(format!(
@@ -685,12 +679,16 @@ impl PlayerView {
         lines
     }
 
-    fn info_sections(&self, report: &SignalReport) -> Vec<(String, Vec<String>)> {
+    /// Timing facts about the frames that arrived recently.
+    fn cadence_snapshot(&self) -> CadenceSnapshot {
+        self.cadence.lock().map(|cadence| cadence.snapshot(monotonic_micros())).unwrap_or_default()
+    }
+
+    /// Device, signal and audio details for the settings sheet's Info tab.
+    pub(super) fn detail_sections(&self) -> Vec<(String, Vec<String>)> {
         let mut sections = Vec::new();
-        let Some(active) = &self.active else {
-            sections.push(("Shortcuts".to_string(), shortcut_lines()));
-            return sections;
-        };
+        let Some(active) = &self.active else { return sections };
+        let report = self.signal_report();
         let device = &active.device;
         let mut device_lines = vec![device.menu_label()];
         if !device.manufacturer.is_empty() {
@@ -705,46 +703,25 @@ impl PlayerView {
         if active.looks_like_usb2 {
             device_lines.push(help_text::USB2_WARNING.to_string());
         }
-        let snapshot = self
-            .cadence
-            .lock()
-            .map(|cadence| cadence.snapshot(monotonic_micros()))
-            .unwrap_or_default();
+        let snapshot = self.cadence_snapshot();
         device_lines.extend(self.under_delivery_warning(&snapshot));
         sections.push(("Device".to_string(), device_lines));
-
-        let mode_lines = active
-            .modes
-            .iter()
-            .map(|mode| {
-                let marker =
-                    if mode.index == active.report.active_mode.index { "▶" } else { " " };
-                format!("{marker} {mode}")
-            })
-            .collect();
-        sections.push(("Video modes the device offers".to_string(), mode_lines));
 
         let mut signal_lines = report.describe();
         signal_lines.push(signal_probe::supported_probe(device.usb_ids).explanation());
         sections.push(("HDMI signal".to_string(), signal_lines));
 
         sections.push(("Audio".to_string(), audio_lines(&active.audio)));
-        sections.push(("Shortcuts".to_string(), shortcut_lines()));
         sections
     }
 
     /// The big centred message, if one is needed right now.
     fn centred_message(&self, report: &SignalReport, cx: &mut Context<Self>) -> Option<AnyElement> {
         if matches!(self.camera_access, AccessState::Denied | AccessState::Restricted) {
-            let button = div()
-                .id("open-privacy-settings")
+            let button = Button::new("open-privacy-settings")
+                .primary()
                 .mt_2()
-                .px_3()
-                .py_1()
-                .rounded_md()
-                .bg(gpui::rgb(0x2f_6f_eb))
-                .cursor_pointer()
-                .child("Open Privacy Settings")
+                .label("Open Privacy Settings")
                 .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
                     cx.open_url(help_text::CAMERA_SETTINGS_URL);
                 }))
@@ -783,21 +760,35 @@ impl PlayerView {
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.needs_sheet_sync) {
+            cx.defer_in(window, Self::sync_settings_sheet);
+        }
+        self.update_reserved_height(window, cx);
         let report = self.signal_report();
         let stats = self.show_stats.then(|| overlays::stats_panel(self.stats_lines()));
-        let info = (self.open_panel == Some(OpenPanel::Info))
-            .then(|| overlays::info_panel(self.info_sections(&report)));
         let message = self.centred_message(&report, cx);
         let toast = self.status.as_ref().map(|(text, _)| overlays::status_toast(text));
-        let settings_panel = (self.open_panel == Some(OpenPanel::Settings)).then(|| {
-            let data = self.panel_data(cx);
-            settings_panel::render(&data, cx)
-        });
-        let settings_button = self.settings_button(cx);
+        let settings_button = self.settings_button(window, cx);
+        let title_bar = self.title_bar(window, cx);
+        let status_bar = self.status_bar(&report, cx);
         let is_cursor_hidden = window.is_fullscreen()
-            && self.open_panel.is_none()
+            && !self.is_settings_open
             && self.last_mouse_move.elapsed() > CURSOR_HIDE_DELAY;
-        self.log_pointer_change(is_cursor_hidden);
+        if self.log_pointer_change(is_cursor_hidden) && is_cursor_hidden {
+            capture_macos::hide_pointer_until_mouse_moves();
+        }
+
+        // Overlays sit on the picture area only, never on the title bar or status bar.
+        let picture_area = div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .child(self.video_view.clone())
+            .children(message)
+            .children(stats)
+            .children(settings_button)
+            .children(toast);
 
         div()
             .key_context(PLAYER_CONTEXT)
@@ -826,76 +817,80 @@ impl Render for PlayerView {
                     cx.notify();
                 }
             }))
-            .when(is_cursor_hidden, |root| root.cursor(CursorStyle::None))
             .size_full()
-            .relative()
+            .flex()
+            .flex_col()
             .bg(gpui::black())
             .text_color(gpui::white())
-            .child(self.video_view.clone())
-            .children(message)
-            .children(stats)
-            .children(info)
-            .children(settings_button)
-            .children(settings_panel)
-            .children(toast)
+            .children(title_bar)
+            .child(picture_area)
+            .children(status_bar)
     }
 }
 
 impl PlayerView {
-    /// A small gear in the bottom-left corner that opens the settings panel.
+    /// Tells the video view how much of the window the bars take, when that changed.
+    fn update_reserved_height(&self, window: &Window, cx: &mut Context<Self>) {
+        let reserved_height = self.reserved_height(window);
+        let has_changed = (self.video_view.read(cx).reserved_height - reserved_height).abs() > 0.1;
+        if has_changed {
+            self.video_view.update(cx, |video, cx| {
+                video.reserved_height = reserved_height;
+                cx.notify();
+            });
+        }
+    }
+
+    /// A small gear in the bottom-left corner of the picture that opens the settings sheet.
+    /// Only in full screen; in a window the title bar has the settings button.
     ///
     /// It shows for the first seconds after launch, then only while the mouse is moving
     /// (it hides on the same idle delay as the pointer), so it never sits over the game.
-    fn settings_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let is_visible = is_settings_button_visible(
-            self.launched_at.elapsed(),
-            self.last_mouse_move.elapsed(),
-            self.open_panel,
-        );
+    fn settings_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let is_visible = window.is_fullscreen()
+            && is_settings_button_visible(
+                self.launched_at.elapsed(),
+                self.last_mouse_move.elapsed(),
+                self.is_settings_open,
+            );
         if !is_visible {
             return None;
         }
+        let button = Button::new("open-settings")
+            .ghost()
+            .small()
+            .icon(IconName::Settings)
+            .label("Settings")
+            .tooltip(",")
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.set_settings_open(true);
+                cx.notify();
+            }));
         Some(
             div()
-                .id("open-settings")
                 .absolute()
                 .bottom_2()
                 .left_2()
-                .px_2()
-                .py_1()
-                .rounded_md()
-                .bg(gpui::rgba(0x00_00_00_80))
-                .opacity(0.6)
+                .opacity(0.7)
                 .hover(|style| style.opacity(1.0))
-                .cursor_pointer()
-                .text_sm()
-                .child("⚙ Settings")
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.open_panel = Some(OpenPanel::Settings);
-                    cx.notify();
-                }))
+                .child(button)
                 .into_any_element(),
         )
     }
 }
 
-/// Whether the settings button is drawn.
+/// Whether the full-screen settings button is drawn.
 ///
-/// Hidden while the settings panel itself is open. Otherwise shown during the launch period,
-/// while another panel is open (the pointer is in use then), or until the mouse has been still
-/// for the pointer's hide delay.
+/// Hidden while the settings sheet itself is open. Otherwise shown during the launch period,
+/// or until the mouse has been still for the pointer's hide delay.
 fn is_settings_button_visible(
     since_launch: Duration,
     since_mouse_move: Duration,
-    open_panel: Option<OpenPanel>,
+    is_settings_open: bool,
 ) -> bool {
-    match open_panel {
-        Some(OpenPanel::Settings) => false,
-        Some(_) => true,
-        None => {
-            since_launch <= SETTINGS_BUTTON_LAUNCH_DURATION || since_mouse_move <= CURSOR_HIDE_DELAY
-        }
-    }
+    !is_settings_open
+        && (since_launch <= SETTINGS_BUTTON_LAUNCH_DURATION
+            || since_mouse_move <= CURSOR_HIDE_DELAY)
 }
 
 /// "Exact" or "Substituted", for log lines (the full value has spaces and braces).
@@ -919,10 +914,6 @@ fn audio_lines(audio: &AudioState) -> Vec<String> {
         lines.push(note.to_string());
     }
     lines
-}
-
-fn shortcut_lines() -> Vec<String> {
-    actions::SHORTCUT_HELP.iter().map(|(keys, meaning)| format!("{keys}: {meaning}")).collect()
 }
 
 // ----- background loops -----------------------------------------------------
@@ -982,27 +973,21 @@ mod settings_button_tests {
 
     #[test]
     fn shows_during_launch_period_without_mouse_movement() {
-        assert!(is_settings_button_visible(Duration::from_secs(9), STILL, None));
+        assert!(is_settings_button_visible(Duration::from_secs(9), STILL, false));
     }
 
     #[test]
     fn hides_after_launch_period_when_mouse_is_still() {
-        assert!(!is_settings_button_visible(Duration::from_secs(11), STILL, None));
+        assert!(!is_settings_button_visible(Duration::from_secs(11), STILL, false));
     }
 
     #[test]
     fn reappears_when_the_mouse_moves() {
-        assert!(is_settings_button_visible(STILL, Duration::from_millis(100), None));
+        assert!(is_settings_button_visible(STILL, Duration::from_millis(100), false));
     }
 
     #[test]
-    fn hidden_while_the_settings_panel_is_open() {
-        let open = Some(OpenPanel::Settings);
-        assert!(!is_settings_button_visible(Duration::ZERO, Duration::ZERO, open));
-    }
-
-    #[test]
-    fn stays_while_another_panel_is_open() {
-        assert!(is_settings_button_visible(STILL, STILL, Some(OpenPanel::Info)));
+    fn hidden_while_the_settings_sheet_is_open() {
+        assert!(!is_settings_button_visible(Duration::ZERO, Duration::ZERO, true));
     }
 }

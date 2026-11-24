@@ -23,7 +23,7 @@ default-members = [
 [workspace.package]
 version = "1.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.92"
 license = "MIT OR Apache-2.0"
 publish = false
 
@@ -39,11 +39,14 @@ audio-passthrough = { path = "crates/audio-passthrough" }
 
 # UI. See docs/DECISIONS.md (D-001) for why this is the crates.io release
 # and not a Zed git revision.
-gpui = "=0.2.2"
-# GPUI 0.2.2 takes `core_video::pixel_buffer::CVPixelBuffer` for `surface()`.
-# These versions must match the ones gpui 0.2.2 itself depends on.
-core-video = "0.4.3"
-core-foundation = "0.10"
+gpui = { package = "gpui-pre", version = "=0.3.14" }
+# Styled components (buttons, select, slider, sheet...). It pins the gpui-pre version above;
+# update both together. See docs/DECISIONS.md (D-014).
+gpui-kit = "0.11.0"
+# gpui-pre's `surface()` takes `CFRetained<objc2_core_video::CVPixelBuffer>`.
+# These versions must match the ones gpui-pre itself depends on.
+objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std"] }
 
 # Apple frameworks through objc2. Keep every objc2-* framework crate on the
 # same minor version or the shared types will not line up.
@@ -92,9 +95,9 @@ cast_possible_wrap = "allow"
 lto = "thin"
 codegen-units = 1
 
-# GPUI 0.2.2 with one change: its video surface shader draws the picture with smooth
-# filtering even when it is shown at an exact whole-number multiple (integer / 1:1 scaling),
-# which softens the pixels. The copy in vendor/gpui differs only in
-# src/platform/mac/shaders.metal; see docs/DECISIONS.md (D-012) and docs/patches/.
+# GPUI's Apple renderer (gpui-pre-apple, pinned by gpui-kit) with one change: its video surface
+# shader draws the picture with smooth filtering even at an exact whole-number multiple
+# (integer / 1:1 scaling), which softens the pixels. The copy in vendor/gpui-pre-apple differs
+# only in src/shaders.metal; see docs/DECISIONS.md (D-012, D-014) and docs/patches/.
 [patch.crates-io]
-gpui = { path = "vendor/gpui" }
+gpui-pre-apple = { path = "vendor/gpui-pre-apple" }

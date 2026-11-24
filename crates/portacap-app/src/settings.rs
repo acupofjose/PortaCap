@@ -16,6 +16,10 @@ const MAX_REFRESH_HZ: f64 = 500.0;
 
 /// Everything PortaCap remembers between launches.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "a flat record of independent saved preferences, one per switch"
+)]
 #[serde(default)]
 pub struct Settings {
     /// Unique id of the device used last time.
@@ -42,6 +46,8 @@ pub struct Settings {
     pub display_refresh_hz: f64,
     /// Whether the stats overlay is visible.
     pub show_stats: bool,
+    /// Whether the status bar (device, mode, signal, audio) is shown under the picture.
+    pub show_status_bar: bool,
     /// Where this struct is saved. `None` means the standard location; tests
     /// point it at a temporary file so they never touch the real settings.
     #[serde(skip)]
@@ -87,6 +93,7 @@ impl Default for Settings {
             allow_compressed_modes: true,
             display_refresh_hz: 120.0,
             show_stats: false,
+            show_status_bar: true,
             file: None,
         }
     }

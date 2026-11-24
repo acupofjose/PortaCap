@@ -4,7 +4,7 @@ Built in Rust with [GPUI](https://www.gpui.rs) for Apple Silicon Macs.
 
 ## Requirements
 
-- Apple Silicon Mac, macOS 14 or later.
+- Apple Silicon Mac, macOS 15 or later. Rust 1.92 or later.
 - Rust stable (edition 2024): `rustup default stable`.
 - Xcode Command Line Tools: `xcode-select --install`.
 

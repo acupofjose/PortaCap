@@ -23,6 +23,9 @@ pub struct VideoView {
     pub scaling_mode: ScalingMode,
     /// Forced picture shape, if any.
     pub aspect_override: AspectOverride,
+    /// Height in logical pixels the title bar and status bar take from the window. The picture
+    /// is placed in what is left, so integer and 1:1 scaling stay exact.
+    pub reserved_height: f32,
 }
 
 impl VideoView {
@@ -40,6 +43,7 @@ impl VideoView {
             has_warned_about_format: false,
             scaling_mode,
             aspect_override,
+            reserved_height: 0.0,
         }
     }
 
@@ -61,7 +65,7 @@ impl VideoView {
         self.current_frame = Some(frame);
     }
 
-    /// GPUI 0.2.2 aborts the process if `surface()` gets anything but NV12
+    /// GPUI aborts the process if `surface()` gets anything but NV12
     /// full range. The capture session always asks for it, but we check
     /// rather than trust, and skip the frame instead of crashing.
     fn is_drawable(&mut self, frame: &CapturedFrame) -> bool {
@@ -89,8 +93,10 @@ impl Render for VideoView {
         let viewport = window.viewport_size();
         let video_size =
             Size { width: frame.buffer.width() as f32, height: frame.buffer.height() as f32 };
-        let window_size =
-            Size { width: f32::from(viewport.width), height: f32::from(viewport.height) };
+        let window_size = Size {
+            width: f32::from(viewport.width),
+            height: (f32::from(viewport.height) - self.reserved_height).max(0.0),
+        };
         let placement = place_video(
             video_size,
             window_size,
@@ -98,6 +104,9 @@ impl Render for VideoView {
             self.scaling_mode,
             self.aspect_override,
         );
+        let Some(pixel_buffer) = to_gpui_pixel_buffer(&frame.buffer) else {
+            return container;
+        };
         container.child(
             div()
                 .absolute()
@@ -105,11 +114,7 @@ impl Render for VideoView {
                 .top(px(placement.y))
                 .w(px(placement.width))
                 .h(px(placement.height))
-                .child(
-                    surface(to_gpui_pixel_buffer(&frame.buffer))
-                        .size_full()
-                        .object_fit(ObjectFit::Fill),
-                ),
+                .child(surface(pixel_buffer).size_full().object_fit(ObjectFit::Fill)),
         )
     }
 }

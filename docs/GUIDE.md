@@ -17,7 +17,8 @@
 |---|---|
 | `F` or `⌃⌘F` | full screen (`Esc` leaves) |
 | `Tab` | stats overlay (fps, jitter, latency, audio buffer) |
-| `I` | info panel: device, all video modes, HDMI signal, audio, shortcuts |
+| `I` | status bar under the picture: device, mode, signal, audio, warnings |
+| `,` or `⌘,` | settings sheet: video, picture, audio, and an Info tab with details and shortcuts |
 | `S` / `A` | next scaling mode / aspect override |
 | `D` | next capture device |
 | `V` / `⇧V` | next video mode (remembered per model) / back to automatic |
@@ -33,4 +34,4 @@
 - **PS5:** turn off Settings > System > HDMI > Enable HDCP *before* you leave, while you still
   have a TV. Switch, Switch 2 and Xbox turn HDCP off for games by themselves.
 - Plug the stick straight into a USB-C / Thunderbolt port with a short USB 3 cable. On USB 2
-  you get MJPEG only (PortaCap warns you in the info panel).
+  you get MJPEG only (PortaCap warns you in the status bar).

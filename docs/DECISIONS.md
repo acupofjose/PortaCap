@@ -4,6 +4,8 @@ Each entry says what we chose, why, and what would make us change it.
 
 ## D-001 — GPUI from crates.io (`=0.2.2`), not a Zed git revision
 
+**Superseded by D-014** (GPUI is now `gpui-pre` 0.3.14, pinned by gpui-kit).
+
 - **Spec said:** pin a Zed git revision, because the crates.io release is old (October 2025).
 - **We chose:** `gpui = "=0.2.2"` for the first build.
 - **Why:** the first implementation was written without network access, so no Zed commit could
@@ -79,6 +81,9 @@ then raw over MJPEG, then the preferred resolution. Tests cover MS2109 (USB 2) a
 
 ## D-012 — Vendored GPUI 0.2.2 with one shader change, for sharp integer scaling
 
+**Updated by D-014:** the same patch now lives in `vendor/gpui-pre-apple` (GPUI 0.3 moved the
+Metal shaders into the `gpui-pre-apple` crate). The reasoning below is unchanged.
+
 GPUI's video surface shader always samples with a linear filter, so the "integer" scaling mode
 (an exact whole-number multiple of the picture) came out slightly soft: every video pixel was
 blurred into its neighbours. GPUI has no per-surface sampler setting.
@@ -105,3 +110,45 @@ wrongly raised the HDCP help. Now every luma byte of the frame is scanned
 HUD, a moon or a torch is enough to say "picture". Cost: a frame with content usually stops
 within the first rows; a truly black 1080p frame reads about 2 MB, well under a millisecond.
 The sparse grid is still used, only for the repeat-frame fingerprint.
+
+## D-014 — gpui-kit for the UI, and GPUI 0.2.2 → `gpui-pre` 0.3.14
+
+- **Want:** a better-looking settings panel and controls than hand-drawn `div`s, without
+  writing a widget kit ourselves.
+- **We chose:** [gpui-kit](https://gpui-kit.com) 0.11.0 (Longbridge, Apache-2.0): styled
+  buttons, button groups, switches, group boxes and a theme. The settings panel, the settings
+  button and the privacy button use it; the app runs in its "Default Dark" theme.
+- **Cost:** gpui-kit pins its own GPUI, published as `gpui-pre = "=0.3.14"` (a snapshot of a
+  recorded Zed commit). Two GPUIs cannot live in one app, so GPUI moved from 0.2.2 with it.
+  That port changed:
+  - `surface()` now takes `CFRetained<objc2_core_video::CVPixelBuffer>`; `frame_bridge.rs`
+    retains our pointer into that type, and `core-video` / `core-foundation` are gone.
+  - `CursorStyle::None` is gone and GPUI's own pointer hiding is private, so
+    `capture-macos/src/pointer.rs` calls `+[NSCursor setHiddenUntilMouseMoves:]`.
+  - The Metal shaders moved to the `gpui-pre-apple` crate, so the D-012 patch moved with them
+    (`vendor/gpui-pre-apple`, diff in `docs/patches/gpui-pre-apple-0.3.14-sharp-surface.patch`).
+  - The test scheduler now rejects work from other threads; the panel tests run the real fake
+    device thread, so they call `allow_parking()`.
+  - Minimum Rust 1.92 and minimum macOS 15, both from gpui-kit's own requirements.
+- **Update rule:** bump `gpui-kit` and `gpui-pre` together, to the pair gpui-kit names. A newer
+  `gpui-pre` alone is not supported by gpui-kit. Re-apply the shader patch and re-run M0.
+- **Not yet used:** Select, Slider, Notification.
+
+## D-015 — Settings in a sheet, info in a status bar, kit title bar
+
+- **Settings sheet:** gpui-kit draws sheets in a layer of its root view, not inside ours, so
+  the sheet's content is its own small view (`SettingsSheet`) that observes the player view and
+  redraws when it changes. It still draws from `PanelData` and sends `PanelAction`s back, so
+  what a click does stays in `panel_actions.rs`. The player keeps `is_settings_open` as the truth
+  and shows or hides the sheet one frame later (`defer_in`), because the root view must not be
+  changed while it draws. The sheet's own close (Esc, ✕, click beside it) reports back through
+  `on_close`.
+- **Status bar instead of the info panel:** the info panel covered a third of the game. The
+  status bar sits under the picture and shows only what matters at a glance; the long details
+  (HDMI signal lines, audio notes) moved to the sheet's Info tab, the mode list to the Video tab,
+  and the shortcuts to the Info tab. `I` toggles it and the choice is saved.
+- **Title bar:** the window uses a transparent macOS title area and gpui-kit's `TitleBar`, so
+  the title bar can hold the status-bar and settings buttons. It is left out in full screen.
+- **Picture placement:** the bars take height from the window, so the video view is told how
+  much (`reserved_height`) and places the picture in the rest. A flex layout alone would not
+  keep integer and 1:1 scaling exact.

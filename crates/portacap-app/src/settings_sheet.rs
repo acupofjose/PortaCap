@@ -1,0 +1,641 @@
+//! The settings sheet: slides in from the left with tabs for video, picture, audio and
+//! information, so the user can choose the capture device, mode and audio input and change
+//! the saved preferences.
+//!
+//! The sheet is its own small view so it redraws whenever the player view changes, even
+//! though gpui-kit draws sheets in a layer above the player. It only *draws*: the player
+//! view fills in [`PanelData`] and handles each [`PanelAction`], so what a click does is
+//! not decided here.
+
+use display_geometry::{AspectOverride, ScalingMode};
+use gpui::{
+    AnyElement, App, ClickEvent, Context, Entity, IntoElement, Render, SharedString, Subscription,
+    WeakEntity, Window, div, prelude::*, px,
+};
+use gpui_kit::component::{
+    ActiveTheme, IconName, Selectable, Sizable,
+    button::{Button, ButtonGroup, ButtonVariants},
+    group_box::{GroupBox, GroupBoxVariants},
+    switch::Switch,
+    tab::{Tab, TabBar},
+};
+
+use crate::actions::SHORTCUT_HELP;
+use crate::player_view::PlayerView;
+
+/// Frame-rate ceilings offered in the panel. 120 suits ProMotion MacBook Pros.
+pub const REFRESH_CHOICES_HZ: [f64; 2] = [60.0, 120.0];
+/// Width of the sheet. Wide enough for a mode label such as
+/// "1920×1080 · 60.00 fps · 420f (NV12 (raw))" on one line.
+pub const SHEET_WIDTH: f32 = 440.0;
+/// Volume change per click of the − / + buttons (0–1 scale).
+const VOLUME_STEP: f32 = 0.05;
+/// Audio delay change per click of the − / + buttons, in milliseconds.
+const AV_OFFSET_STEP_MS: i32 = 5;
+
+/// Something the user can click in the panel.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PanelAction {
+    /// Capture from the device with this unique id.
+    SelectDevice(String),
+    /// List the capture devices again.
+    RefreshDevices,
+    /// Lock the video mode at this index, or `None` to let PortaCap choose.
+    SelectMode(Option<usize>),
+    /// Use this audio input, or `None` to match one to the video device.
+    SelectAudioInput(Option<String>),
+    /// Change how the picture is fitted into the window.
+    SetScaling(ScalingMode),
+    /// Change the picture shape override.
+    SetAspect(AspectOverride),
+    /// Allow or forbid automatic choice of compressed (MJPEG) modes.
+    ToggleCompressedModes,
+    /// Highest frame rate worth capturing.
+    SetRefreshCeiling(f64),
+    /// Mute or unmute.
+    ToggleMute,
+    /// Change the volume by this fraction (0–1 scale).
+    ChangeVolume(f32),
+    /// Change the audio delay by this many milliseconds.
+    ChangeAvOffset(i32),
+    /// Show or hide the stats overlay.
+    ToggleStats,
+}
+
+/// One capture device as the panel lists it.
+#[derive(Debug, Clone)]
+pub struct DeviceRow {
+    /// AVFoundation unique id.
+    pub unique_id: String,
+    /// Text to show.
+    pub label: String,
+}
+
+/// Everything the panel shows, copied out of the player view.
+#[derive(Debug, Clone)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "a flat record of independent on/off settings, one per switch in the panel"
+)]
+pub struct PanelData {
+    /// Devices that are plugged in.
+    pub devices: Vec<DeviceRow>,
+    /// Unique id of the device that is capturing, if any.
+    pub active_device_id: Option<String>,
+    /// Labels of the modes the active device offers, by mode index.
+    pub modes: Vec<String>,
+    /// Index of the mode in use.
+    pub active_mode_index: Option<usize>,
+    /// True if the user locked a mode for this device model.
+    pub has_saved_mode: bool,
+    /// Audio inputs CoreAudio lists. Empty for the fake device.
+    pub audio_inputs: Vec<String>,
+    /// Audio input in use.
+    pub active_audio_input: Option<String>,
+    /// True if the user picked the audio input by hand.
+    pub is_audio_input_pinned: bool,
+    /// Current scaling mode.
+    pub scaling: ScalingMode,
+    /// Current aspect override.
+    pub aspect: AspectOverride,
+    /// Whether compressed modes may be chosen automatically.
+    pub allow_compressed_modes: bool,
+    /// Frame-rate ceiling for automatic mode choice.
+    pub refresh_ceiling_hz: f64,
+    /// Output volume, 0–100.
+    pub volume_percent: u32,
+    /// Whether audio is muted.
+    pub is_muted: bool,
+    /// Audio delay in milliseconds.
+    pub av_offset_ms: i32,
+    /// Whether the stats overlay is on.
+    pub show_stats: bool,
+    /// Device, signal and audio details for the Info tab, as titled groups of lines.
+    pub details: Vec<(String, Vec<String>)>,
+}
+
+/// The tabs of the settings sheet, in the order they are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SettingsTab {
+    /// Capture device and video mode.
+    #[default]
+    Video,
+    /// Scaling, aspect, frame-rate ceiling and compressed modes.
+    Picture,
+    /// Audio input, sound, volume and delay.
+    Audio,
+    /// Device, signal and audio details, the stats overlay and the shortcuts.
+    Info,
+}
+
+impl SettingsTab {
+    /// Every tab, in display order. The tab bar reports clicks by index into this.
+    pub const ALL: [Self; 4] = [Self::Video, Self::Picture, Self::Audio, Self::Info];
+
+    /// Text on the tab.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Video => "Video",
+            Self::Picture => "Picture",
+            Self::Audio => "Audio",
+            Self::Info => "Info",
+        }
+    }
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
+    }
+}
+
+/// The content of the settings sheet. gpui-kit owns the sheet itself (its frame, title,
+/// close button and slide-in); this view fills it and keeps the chosen tab.
+pub struct SettingsSheet {
+    player: WeakEntity<PlayerView>,
+    tab: SettingsTab,
+    _player_changes: Subscription,
+}
+
+impl SettingsSheet {
+    /// Creates the content for `player`, redrawing whenever the player view changes.
+    pub fn new(player: &Entity<PlayerView>, cx: &mut Context<Self>) -> Self {
+        Self {
+            player: player.downgrade(),
+            tab: SettingsTab::default(),
+            _player_changes: cx.observe(player, |_, _, cx| cx.notify()),
+        }
+    }
+
+    /// Switches to `tab`.
+    pub fn show_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        cx.notify();
+    }
+
+    fn select_tab(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(tab) = SettingsTab::ALL.get(index) {
+            self.show_tab(*tab, cx);
+        }
+    }
+}
+
+impl Render for SettingsSheet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(player) = self.player.upgrade() else { return div().into_any_element() };
+        let data = player.read(cx).panel_data(cx);
+        let tab_bar = TabBar::new("settings-tabs")
+            .underline()
+            .children(SettingsTab::ALL.iter().map(|tab| Tab::new().label(tab.label())))
+            .selected_index(self.tab.index())
+            .on_click(cx.listener(|sheet, index: &usize, _, cx| sheet.select_tab(*index, cx)));
+        let player = &self.player;
+        let body = match self.tab {
+            SettingsTab::Video => video_tab(&data, player),
+            SettingsTab::Picture => picture_tab(&data, player),
+            SettingsTab::Audio => audio_tab(&data, player),
+            SettingsTab::Info => info_tab(&data, player, cx),
+        };
+        sheet_root()
+            .id("settings-sheet")
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .text_sm()
+            .child(tab_bar)
+            .child(
+                div()
+                    .id("settings-tab-body")
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .children(body),
+            )
+            .into_any_element()
+    }
+}
+
+/// The sheet's outer box. Tests can look it up by name to check where it was laid out.
+fn sheet_root() -> gpui::Div {
+    let root = div();
+    #[cfg(test)]
+    let root = root.debug_selector(|| "settings-sheet".to_string());
+    root
+}
+
+// ----- tabs -------------------------------------------------------------------
+
+fn video_tab(data: &PanelData, player: &WeakEntity<PlayerView>) -> Vec<AnyElement> {
+    vec![device_section(data, player), mode_section(data, player)]
+}
+
+fn picture_tab(data: &PanelData, player: &WeakEntity<PlayerView>) -> Vec<AnyElement> {
+    let scaling = segmented(
+        "settings-scaling",
+        ScalingMode::ALL
+            .iter()
+            .map(|mode| choice(mode.label(), *mode == data.scaling, PanelAction::SetScaling(*mode)))
+            .collect(),
+        player,
+    );
+    let aspect = segmented(
+        "settings-aspect",
+        AspectOverride::ALL
+            .iter()
+            .map(|aspect| {
+                choice(aspect.label(), *aspect == data.aspect, PanelAction::SetAspect(*aspect))
+            })
+            .collect(),
+        player,
+    );
+    let refresh = segmented(
+        "settings-refresh-ceiling",
+        REFRESH_CHOICES_HZ
+            .iter()
+            .map(|hz| {
+                let is_chosen = (data.refresh_ceiling_hz - hz).abs() < 0.5;
+                choice(&format!("{hz:.0} fps"), is_chosen, PanelAction::SetRefreshCeiling(*hz))
+            })
+            .collect(),
+        player,
+    );
+    let compressed = switch(
+        "settings-compressed",
+        data.allow_compressed_modes,
+        PanelAction::ToggleCompressedModes,
+        player,
+    );
+    vec![section(
+        "Picture",
+        vec![
+            stacked_line("Scaling", scaling),
+            stacked_line("Aspect", aspect),
+            stacked_line("Highest frame rate", refresh),
+            setting_line("Allow compressed (MJPEG) modes", compressed),
+        ],
+    )]
+}
+
+fn audio_tab(data: &PanelData, player: &WeakEntity<PlayerView>) -> Vec<AnyElement> {
+    let sound = switch("settings-mute", !data.is_muted, PanelAction::ToggleMute, player);
+    let volume = stepper(
+        "settings-volume",
+        &format!("{} %", data.volume_percent),
+        PanelAction::ChangeVolume(-VOLUME_STEP),
+        PanelAction::ChangeVolume(VOLUME_STEP),
+        player,
+    );
+    let offset = stepper(
+        "settings-offset",
+        &format!("{:+} ms", data.av_offset_ms),
+        PanelAction::ChangeAvOffset(-AV_OFFSET_STEP_MS),
+        PanelAction::ChangeAvOffset(AV_OFFSET_STEP_MS),
+        player,
+    );
+    vec![
+        audio_input_section(data, player),
+        section(
+            "Sound",
+            vec![
+                setting_line("Sound", sound),
+                setting_line("Volume", volume),
+                setting_line("Audio delay", offset),
+            ],
+        ),
+    ]
+}
+
+fn info_tab(data: &PanelData, player: &WeakEntity<PlayerView>, cx: &App) -> Vec<AnyElement> {
+    let stats = switch("settings-stats", data.show_stats, PanelAction::ToggleStats, player);
+    let mut sections = vec![section("Overlay", vec![setting_line("Stats overlay (Tab)", stats)])];
+    for (title, lines) in &data.details {
+        sections.push(section(title, lines.iter().map(|line| text_line(line)).collect()));
+    }
+    let shortcuts =
+        SHORTCUT_HELP.iter().map(|(keys, meaning)| shortcut_line(keys, meaning, cx)).collect();
+    sections.push(section("Shortcuts", shortcuts));
+    sections
+}
+
+// ----- sections ---------------------------------------------------------------
+
+fn device_section(data: &PanelData, player: &WeakEntity<PlayerView>) -> AnyElement {
+    let mut rows: Vec<AnyElement> = Vec::new();
+    for (index, device) in data.devices.iter().enumerate() {
+        let is_active = data.active_device_id.as_deref() == Some(device.unique_id.as_str());
+        rows.push(list_row(
+            ("settings-device", index),
+            &device.label,
+            is_active,
+            PanelAction::SelectDevice(device.unique_id.clone()),
+            player,
+        ));
+    }
+    if rows.is_empty() {
+        rows.push(text_line("No capture device found. Plug one in; the list updates by itself."));
+    }
+    let refresh = Button::new("settings-refresh")
+        .outline()
+        .xsmall()
+        .icon(IconName::RefreshCw)
+        .label("Look again")
+        .on_click(dispatch(PanelAction::RefreshDevices, player));
+    rows.push(div().pt_1().child(refresh).into_any_element());
+    section("Capture device", rows)
+}
+
+fn mode_section(data: &PanelData, player: &WeakEntity<PlayerView>) -> AnyElement {
+    if data.modes.is_empty() {
+        return section("Video mode", vec![text_line("Choose a device first.")]);
+    }
+    let mut rows = vec![list_row(
+        ("settings-mode-auto", 0),
+        &automatic_mode_label(data),
+        !data.has_saved_mode,
+        PanelAction::SelectMode(None),
+        player,
+    )];
+    for (index, label) in data.modes.iter().enumerate() {
+        let is_chosen = data.has_saved_mode && data.active_mode_index == Some(index);
+        rows.push(list_row(
+            ("settings-mode", index),
+            label,
+            is_chosen,
+            PanelAction::SelectMode(Some(index)),
+            player,
+        ));
+    }
+    section("Video mode", rows)
+}
+
+fn audio_input_section(data: &PanelData, player: &WeakEntity<PlayerView>) -> AnyElement {
+    if data.audio_inputs.is_empty() {
+        return section(
+            "Audio input",
+            vec![text_line("The test pattern plays its own test tone.")],
+        );
+    }
+    let mut rows = vec![list_row(
+        ("settings-audio-auto", 0),
+        &automatic_audio_label(data),
+        !data.is_audio_input_pinned,
+        PanelAction::SelectAudioInput(None),
+        player,
+    )];
+    for (index, name) in data.audio_inputs.iter().enumerate() {
+        let is_pinned_choice =
+            data.is_audio_input_pinned && data.active_audio_input.as_deref() == Some(name.as_str());
+        rows.push(list_row(
+            ("settings-audio-input", index),
+            name,
+            is_pinned_choice,
+            PanelAction::SelectAudioInput(Some(name.clone())),
+            player,
+        ));
+    }
+    section("Audio input", rows)
+}
+
+/// Label of the "Automatic" video mode row. While capturing it names the mode automatic
+/// selection actually settled on, so the user can see what "automatic" resolved to.
+fn automatic_mode_label(data: &PanelData) -> String {
+    let chosen_label = data.active_mode_index.and_then(|index| data.modes.get(index));
+    match chosen_label {
+        Some(label) if !data.has_saved_mode => format!("Automatic: now using {label}"),
+        _ => "Automatic (best mode PortaCap can find)".to_string(),
+    }
+}
+
+/// Label of the "Automatic" audio input row. Names the input automatic matching found, if any.
+fn automatic_audio_label(data: &PanelData) -> String {
+    match data.active_audio_input.as_deref() {
+        Some(name) if !data.is_audio_input_pinned => format!("Automatic: now using {name}"),
+        _ => "Automatic (match the video device)".to_string(),
+    }
+}
+
+// ----- building blocks --------------------------------------------------------
+
+/// A titled, outlined group of rows.
+fn section(title: &str, rows: Vec<AnyElement>) -> AnyElement {
+    GroupBox::new()
+        .outline()
+        .title(SharedString::from(title.to_string()))
+        .children(rows)
+        .into_any_element()
+}
+
+/// A label on the left and one small control on the right.
+fn setting_line(label: &str, control: AnyElement) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(div().child(SharedString::from(label.to_string())))
+        .child(control)
+        .into_any_element()
+}
+
+/// A label above a wide control, for button rows that need the sheet's full width.
+fn stacked_line(label: &str, control: AnyElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(div().child(SharedString::from(label.to_string())))
+        .child(control)
+        .into_any_element()
+}
+
+fn text_line(text: &str) -> AnyElement {
+    div().text_xs().child(SharedString::from(text.to_string())).into_any_element()
+}
+
+fn shortcut_line(keys: &str, meaning: &str, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .gap_3()
+        .text_xs()
+        .child(
+            div()
+                .w(px(96.0))
+                .flex_shrink_0()
+                .text_color(cx.theme().muted_foreground)
+                .child(SharedString::from(keys.to_string())),
+        )
+        .child(SharedString::from(meaning.to_string()))
+        .into_any_element()
+}
+
+/// A full-width row in a pick-one list (devices, modes, audio inputs).
+fn list_row(
+    id: (&'static str, usize),
+    label: &str,
+    is_selected: bool,
+    action: PanelAction,
+    player: &WeakEntity<PlayerView>,
+) -> AnyElement {
+    Button::new(id)
+        .ghost()
+        .small()
+        .w_full()
+        .label(SharedString::from(label.to_string()))
+        .selected(is_selected)
+        .when(is_selected, |button| button.icon(IconName::Check))
+        .on_click(dispatch(action, player))
+        .into_any_element()
+}
+
+/// One option of a [`segmented`] row.
+struct Choice {
+    label: SharedString,
+    is_selected: bool,
+    action: PanelAction,
+}
+
+fn choice(label: &str, is_selected: bool, action: PanelAction) -> Choice {
+    Choice { label: SharedString::from(label.to_string()), is_selected, action }
+}
+
+/// A row of joined buttons where exactly one is the current choice.
+fn segmented(
+    id: &'static str,
+    choices: Vec<Choice>,
+    player: &WeakEntity<PlayerView>,
+) -> AnyElement {
+    let buttons: Vec<Button> = choices
+        .iter()
+        .enumerate()
+        .map(|(index, choice)| {
+            let button =
+                Button::new((id, index)).label(choice.label.clone()).selected(choice.is_selected);
+            // A filled button marks the current choice; the others stay outlined.
+            if choice.is_selected { button.primary() } else { button.outline() }
+        })
+        .collect();
+    let actions: Vec<PanelAction> = choices.into_iter().map(|choice| choice.action).collect();
+    let player = player.clone();
+    ButtonGroup::new(id)
+        .small()
+        .children(buttons)
+        .on_click(move |clicked: &Vec<usize>, _, cx| {
+            let Some(action) = clicked.first().and_then(|index| actions.get(*index)) else {
+                return;
+            };
+            apply(&player, action.clone(), cx);
+        })
+        .into_any_element()
+}
+
+/// An on/off switch. `action` toggles the setting, so the requested value is not needed.
+fn switch(
+    id: &'static str,
+    is_on: bool,
+    action: PanelAction,
+    player: &WeakEntity<PlayerView>,
+) -> AnyElement {
+    let player = player.clone();
+    Switch::new(id)
+        .checked(is_on)
+        .on_click(move |_: &bool, _, cx| apply(&player, action.clone(), cx))
+        .into_any_element()
+}
+
+/// − value + buttons for a number the user nudges up and down.
+fn stepper(
+    id: &'static str,
+    value: &str,
+    decrease: PanelAction,
+    increase: PanelAction,
+    player: &WeakEntity<PlayerView>,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(
+            Button::new((id, 0_usize))
+                .outline()
+                .xsmall()
+                .icon(IconName::Minus)
+                .on_click(dispatch(decrease, player)),
+        )
+        .child(div().min_w(px(56.0)).text_center().child(SharedString::from(value.to_string())))
+        .child(
+            Button::new((id, 1_usize))
+                .outline()
+                .xsmall()
+                .icon(IconName::Plus)
+                .on_click(dispatch(increase, player)),
+        )
+        .into_any_element()
+}
+
+/// Click handler that hands `action` to the player view.
+fn dispatch(
+    action: PanelAction,
+    player: &WeakEntity<PlayerView>,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let player = player.clone();
+    move |_, _, cx| apply(&player, action.clone(), cx)
+}
+
+/// Hands `action` to the player view, if it is still alive.
+fn apply(player: &WeakEntity<PlayerView>, action: PanelAction, cx: &mut App) {
+    // The player view outlives the sheet in practice; if it is gone the click has no target.
+    let _ = player.update(cx, |view, cx| view.apply_panel_action(action, cx));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn panel_data(has_saved_mode: bool, active_mode_index: Option<usize>) -> PanelData {
+        PanelData {
+            devices: Vec::new(),
+            active_device_id: None,
+            modes: vec!["1280×720 · 60 fps".to_string(), "1920×1080 · 120 fps".to_string()],
+            active_mode_index,
+            has_saved_mode,
+            audio_inputs: Vec::new(),
+            active_audio_input: None,
+            is_audio_input_pinned: false,
+            scaling: ScalingMode::default(),
+            aspect: AspectOverride::default(),
+            allow_compressed_modes: false,
+            refresh_ceiling_hz: 120.0,
+            volume_percent: 100,
+            is_muted: false,
+            av_offset_ms: 0,
+            show_stats: false,
+            details: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn automatic_row_names_the_mode_automatic_chose() {
+        let label = automatic_mode_label(&panel_data(false, Some(1)));
+        assert_eq!(label, "Automatic: now using 1920×1080 · 120 fps");
+    }
+
+    #[test]
+    fn automatic_row_keeps_generic_text_when_a_mode_is_locked_or_unknown() {
+        let generic = "Automatic (best mode PortaCap can find)";
+        assert_eq!(automatic_mode_label(&panel_data(true, Some(1))), generic);
+        assert_eq!(automatic_mode_label(&panel_data(false, None)), generic);
+    }
+
+    #[test]
+    fn automatic_audio_row_names_the_matched_input() {
+        let mut data = panel_data(false, Some(0));
+        data.active_audio_input = Some("USB2 Digital Audio".to_string());
+        assert_eq!(automatic_audio_label(&data), "Automatic: now using USB2 Digital Audio");
+        data.is_audio_input_pinned = true;
+        assert_eq!(automatic_audio_label(&data), "Automatic (match the video device)");
+        data.is_audio_input_pinned = false;
+        data.active_audio_input = None;
+        assert_eq!(automatic_audio_label(&data), "Automatic (match the video device)");
+    }
+}
