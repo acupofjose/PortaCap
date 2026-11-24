@@ -73,11 +73,46 @@ def rule(name, ok, detail=""):
     return (name, bool(ok), detail)
 
 
+def lost_pictures(event):
+    """Dropped frames whose picture never reached the screen. Logs from before 2026-11-24 only
+    have `skipped` (every dropped frame, including copies of a picture shown anyway); use it."""
+    value = number(event, "lost_pictures")
+    return value if value is not None else number(event, "skipped")
+
+
+def lost_outside_fullscreen_switches(events, stats):
+    """Lost pictures in `stats`, leaving out the ones in the stats interval of a full-screen
+    switch and the interval after it. macOS animates the switch and holds the window's
+    drawing meanwhile, which drops pictures the app cannot keep (seen 2026-11-24: about 33
+    per switch). Returns (counted, left out)."""
+    switches = [e["t"] for e in of_kind(events, "fullscreen")]
+    counted = left_out = 0.0
+    for index in range(1, len(stats)):
+        previous, current = stats[index - 1], stats[index]
+        added = (lost_pictures(current) or 0) - (lost_pictures(previous) or 0)
+        start = stats[index - 2]["t"] if index >= 2 else previous["t"]
+        if any(start < t <= current["t"] for t in switches):
+            left_out += added
+        else:
+            counted += added
+    if stats:
+        counted += lost_pictures(stats[0]) or 0
+    return counted, left_out
+
+
 def stats_after(events, start_time):
     return [e for e in of_kind(events, "stats") if e["t"] >= start_time]
 
 
 # ----- the steps ---------------------------------------------------------------------
+
+
+def lost_pictures_rule(events, stats, last):
+    if lost_pictures(last) is None:
+        return rule("lost pictures <= 30", False, "no stats")
+    counted, left_out = lost_outside_fullscreen_switches(events, stats)
+    detail = f"{counted:.0f}; {left_out:.0f} more during full-screen switches; dropped frames incl. copies: {last.get('skipped')}"
+    return rule("lost pictures <= 30", counted <= 30, detail)
 
 
 def check_baseline(events):
@@ -100,7 +135,7 @@ def check_baseline(events):
             f"median {statistics.median(arrival):.1f} of {fps:.1f}" if arrival else "no data",
         ),
         rule("audio underruns <= 2", number(last, "audio_underruns") is not None and number(last, "audio_underruns") <= 2, f'{last.get("audio_underruns")}'),
-        rule("skipped frames <= 30", number(last, "skipped") is not None and number(last, "skipped") <= 30, f'{last.get("skipped")}'),
+        lost_pictures_rule(events, stats, last),
         rule("signal reached live", any(e.get("presence") == "live" for e in of_kind(events, "signal"))),
         rule("no capture_failed", not of_kind(events, "capture_failed")),
     ]
@@ -174,14 +209,14 @@ def check_drift(events):
     underruns = number(stats[-1], "audio_underruns") - number(stats[0], "audio_underruns")
     fps = number(started[0], "fps") if started else 60.0
     arrival = statistics.mean(number(e, "arrival_fps") for e in stats)
-    skipped = number(stats[-1], "skipped") - number(stats[0], "skipped")
+    lost = lost_pictures(stats[-1]) - lost_pictures(stats[0])
     return [
         rule("ran at least 8 minutes", span >= 480, f"{span / 60:.1f} min"),
         rule("no new audio underruns (<= 2)", underruns <= 2, f"{underruns:.0f} new"),
         rule("audio buffer does not creep (< 1 ms per minute)", abs(slope) < 1.0, f"{slope:+.2f} ms/min, range {min(buffers):.0f}-{max(buffers):.0f} ms"),
         rule("audio buffer stays in 5-150 ms", min(buffers) >= 5 and max(buffers) <= 150),
         rule("arrival fps within 1% of the mode", abs(arrival - fps) <= 0.01 * fps, f"{arrival:.2f} of {fps:.2f}"),
-        rule("skipped frames < 0.1%", skipped <= 0.001 * fps * span, f"{skipped:.0f} in {span:.0f} s"),
+        rule("lost pictures < 0.1% of frames", lost <= 0.001 * fps * span, f"{lost:.0f} in {span:.0f} s"),
     ]
 
 
@@ -260,7 +295,7 @@ def check_presentation(events):
     return [
         rule("arrival fps within 1% of the mode", abs(arrival - fps) <= 0.01 * fps, f"{arrival:.2f} of {fps:.2f}"),
         rule("arrival-to-draw p95 under one frame (16.7 ms)", bool(p95) and statistics.median(p95) < 16.7, f"median p95 {statistics.median(p95):.1f} ms" if p95 else "no data"),
-        rule("skipped frames <= 1%", number(stats[-1], "skipped") <= 0.01 * fps * (stats[-1]["t"] - stats[0]["t"])),
+        rule("lost pictures <= 1% of frames", lost_pictures(stats[-1]) <= 0.01 * fps * (stats[-1]["t"] - stats[0]["t"]), f'{stats[-1].get("lost_pictures", stats[-1].get("skipped"))}'),
     ]
 
 

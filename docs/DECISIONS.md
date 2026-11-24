@@ -184,3 +184,28 @@ The sparse grid is still used, only for the repeat-frame fingerprint.
 - **Accessibility:** the player view, which holds keyboard focus, has an element id, the
   `Application` role and a label. Without them GPUI logged that the focused element had no
   accessibility node whenever assistive technology (VoiceOver, window managers) was active.
+
+## D-017 — Video pacing, frame throttles and "lost pictures"
+
+Found with the MS2130 stick on 2026-11-24 (`docs/STATUS.md`, device testing log).
+
+- **Hybrid pacing.** During play the video view redraws when a frame arrives, which gives the
+  lowest latency. Only while the settings sheet or a dialog is on screen does it redraw on
+  every display tick, so UI animations keep the display rate (the 120 fps fix from D-015).
+  Display-tick pacing all the time added latency and dropped more frames to clock drift.
+- **No GPUI throttles.** GPUI slows an inactive window to about 30 fps by default
+  (`inactive_frame_interval`), which halved the picture whenever another app had focus. It is
+  off; the low-power interval is 60 fps instead of 30. The window also holds an App Nap guard
+  (`prevent_app_nap`), because macOS naps a background app that only draws.
+- **Audio device list off the render path.** Core Audio enumeration took tens of milliseconds
+  and ran on every render of the sheet, stalling video. The list is read on a background
+  thread when the sheet opens and cached.
+- **USB device first.** With nothing remembered, a device with USB ids (a capture stick) is
+  preferred over virtual cameras such as OBS.
+- **Lost pictures, not dropped frames.** A 120 fps source and a 120 Hz display run on two
+  clocks; every 50 s or so two frames land in one refresh and one is replaced. With 60 fps
+  game content sent at 120 fps, most replaced frames are copies of a picture that is shown
+  anyway. The mailbox compares frame fingerprints and counts a *lost picture* only when the
+  replaced frame differs from both the picture on screen and the one replacing it. The
+  hardware checker judges lost pictures and leaves out the seconds around a full-screen switch,
+  where macOS holds the window's drawing during its animation.

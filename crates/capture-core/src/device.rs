@@ -74,7 +74,8 @@ impl CaptureDevice {
 /// `preferred_id` and `preferred_model_id` describe the device the user chose last. The
 /// exact id wins; if the stick came back in another USB port its id changed, so the model
 /// id is the fallback. With nothing running, the preferred device is started, else the first
-/// one. With something running (possibly a fallback chosen while the preferred device was
+/// USB device (a capture stick, not a virtual camera such as OBS's or a built-in camera),
+/// else the first one. With something running (possibly a fallback chosen while the preferred device was
 /// unplugged), the answer is `Some` only when the preferred device is present and not
 /// already the active one, so a replugged stick takes the picture back.
 pub fn device_to_start<'a>(
@@ -88,7 +89,9 @@ pub fn device_to_start<'a>(
         preferred_model_id.and_then(|model| devices.iter().find(|device| device.model_id == model))
     });
     match active_id {
-        None => preferred.or_else(|| devices.first()),
+        None => preferred
+            .or_else(|| devices.iter().find(|device| device.usb_ids.is_some()))
+            .or_else(|| devices.first()),
         Some(active) => preferred.filter(|device| device.unique_id != active),
     }
 }
@@ -116,9 +119,18 @@ mod tests {
 
     #[test]
     fn starts_the_first_device_when_there_is_no_preference() {
-        let devices = [device("obs", "obs-model"), device("stick", "stick-model")];
+        let devices = [device("obs", "obs-model"), device("camera", "camera-model")];
         let chosen = device_to_start(&devices, None, None, None);
         assert_eq!(chosen.map(|d| d.unique_id.as_str()), Some("obs"));
+    }
+
+    #[test]
+    fn prefers_a_usb_capture_device_over_virtual_cameras_without_a_preference() {
+        let mut stick = device("stick", "UVC Camera VendorID_13663 ProductID_8499");
+        stick.usb_ids = UsbIds::from_model_id(&stick.model_id);
+        let devices = [device("obs", "obs-model"), stick];
+        let chosen = device_to_start(&devices, None, None, None);
+        assert_eq!(chosen.map(|d| d.unique_id.as_str()), Some("stick"));
     }
 
     #[test]

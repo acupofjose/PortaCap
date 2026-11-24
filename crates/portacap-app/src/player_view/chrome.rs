@@ -39,8 +39,12 @@ impl PlayerView {
         title + status
     }
 
-    /// Opens or closes the settings sheet. It slides in or out over the next frames.
+    /// Opens or closes the settings sheet. It slides in or out over the next frames. Opening
+    /// it lists the audio inputs again (see [`Self::refresh_audio_inputs`]).
     pub(super) fn set_settings_open(&mut self, is_open: bool) {
+        if is_open && !self.is_settings_open {
+            self.needs_audio_input_refresh = true;
+        }
         self.is_settings_open = is_open;
     }
 

@@ -21,7 +21,7 @@ use gpui::{
 };
 
 use gpui_kit::component::{
-    IconName, Sizable,
+    IconName, Sizable, WindowExt,
     button::{Button, ButtonVariants},
 };
 
@@ -89,10 +89,18 @@ pub struct PlayerView {
     start_error: Option<String>,
     /// Mailbox drop count when the current session started.
     dropped_frames_baseline: u64,
+    /// Mailbox lost-picture count when the current session started.
+    lost_pictures_baseline: u64,
     status: Option<(String, Instant)>,
     show_stats: bool,
     /// Whether the settings sheet should be on screen.
     is_settings_open: bool,
+    /// Audio inputs for the settings sheet, listed in the background. Listing them asks Core
+    /// Audio and takes milliseconds, too slow for every frame the sheet is drawn: doing that
+    /// stalled the UI and dropped about 100 frames a second (2026-11-24, MS2130).
+    audio_input_names: Vec<String>,
+    /// Set when the sheet opens, so the audio inputs are listed again.
+    needs_audio_input_refresh: bool,
     /// The settings sheet's content view, kept so it remembers its tab.
     settings_sheet: Option<Entity<SettingsSheet>>,
     /// When the mouse last moved over the window, for hiding the pointer in full screen
@@ -115,6 +123,9 @@ pub struct PlayerView {
     /// Saves the settings (window size included) when the window closes or the app quits.
     _save_on_close: Subscription,
     _hotplug: Option<HotplugWatcher>,
+    /// Keeps macOS App Nap from slowing the app's timers and drawing while its window is
+    /// covered or in the background: the game keeps playing there.
+    _no_app_nap: gpui::ActivityGuard,
 }
 
 impl PlayerView {
@@ -179,12 +190,15 @@ impl PlayerView {
             is_starting: false,
             start_error: None,
             dropped_frames_baseline: 0,
+            lost_pictures_baseline: 0,
             status: None,
             is_settings_open: false,
             overlay_drag: None,
             _window_size_watch: window_size_watch,
             _save_on_close: save_on_close,
             settings_sheet: None,
+            audio_input_names: Vec::new(),
+            needs_audio_input_refresh: false,
             last_mouse_move: Instant::now(),
             launched_at: Instant::now(),
             stats_log_interval: telemetry::stats_log_interval_from_env(),
@@ -194,6 +208,9 @@ impl PlayerView {
             was_pointer_hidden: false,
             smoke_test_deadline,
             _hotplug: Some(hotplug),
+            _no_app_nap: cx
+                .background_executor()
+                .prevent_app_nap("Showing live video from a capture device"),
         };
         view.check_permissions(cx);
         view
@@ -230,7 +247,27 @@ impl PlayerView {
     }
 
     /// Re-lists devices in the background, then reacts to what changed.
+    /// Lists the audio inputs on a background thread for the settings sheet.
+    fn refresh_audio_inputs(&mut self, cx: &mut Context<Self>) {
+        if self.fake_scenario.is_some() {
+            return;
+        }
+        let listing =
+            cx.background_executor().spawn(async { audio_passthrough::input_device_names() });
+        cx.spawn(async move |this, cx| {
+            let names = listing.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.audio_input_names != names {
+                    this.audio_input_names = names;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn refresh_devices(&mut self, cx: &mut Context<Self>) {
+        self.refresh_audio_inputs(cx);
         let fake_scenario = self.fake_scenario;
         let listing = cx
             .background_executor()
@@ -378,6 +415,7 @@ impl PlayerView {
             cadence.reset();
         }
         self.dropped_frames_baseline = self.frames.replaced_count();
+        self.lost_pictures_baseline = self.frames.lost_picture_count();
         self.video_view.update(cx, |video, cx| {
             video.clear();
             cx.notify();
@@ -673,9 +711,10 @@ impl PlayerView {
             snapshot.arrival_fps, snapshot.content_fps, snapshot.jitter_ms
         ));
         lines.push(format!(
-            "arrival→draw p95 {} · skipped {}",
+            "arrival→draw p95 {} · skipped {} · lost pictures {}",
             snapshot.latency_p95_ms.map_or_else(|| "–".to_string(), |ms| format!("{ms:.1} ms")),
-            self.frames.replaced_count().saturating_sub(self.dropped_frames_baseline)
+            self.skipped_frames(),
+            self.lost_pictures(),
         ));
         let audio = self.audio_control.stats();
         lines.push(format!(
@@ -771,10 +810,15 @@ impl PlayerView {
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.needs_audio_input_refresh) {
+            self.refresh_audio_inputs(cx);
+        }
         self.update_reserved_height(window, cx);
         let report = self.signal_report();
         let stats = self.stats_overlay(window, cx);
         let settings_sheet = self.settings_sheet_layer(window, cx);
+        let is_ui_animating = settings_sheet.is_some() || window.has_active_dialog(cx);
+        self.update_video_pacing(is_ui_animating, cx);
         let message = self.centred_message(&report, cx);
         let toast = self.status.as_ref().map(|(text, _)| overlays::status_toast(text));
         let settings_button = self.settings_button(window, cx);
@@ -863,6 +907,18 @@ impl PlayerView {
         if let Some(window_size) = window_size.sanitized() {
             self.settings.window_size = Some(window_size);
         }
+    }
+
+    /// Tells the video view whether UI is open over the picture, so it draws on display
+    /// refreshes (smooth UI animation) or on frame arrival (lowest latency). See `video_view.rs`.
+    fn update_video_pacing(&self, is_ui_animating: bool, cx: &mut Context<Self>) {
+        if self.video_view.read(cx).is_ui_animating == is_ui_animating {
+            return;
+        }
+        self.video_view.update(cx, |video, cx| {
+            video.is_ui_animating = is_ui_animating;
+            cx.notify();
+        });
     }
 
     /// Tells the video view how much of the window the bars take, when that changed.

@@ -83,7 +83,8 @@ impl CaptureSinks {
         if let Ok(mut cadence) = self.cadence.lock() {
             cadence.record_frame(frame.sample);
         }
-        if self.frames.put(frame) {
+        let picture = frame.sample.fingerprint;
+        if self.frames.put(frame, picture) {
             (self.wake_ui)();
         }
     }

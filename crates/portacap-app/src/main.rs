@@ -55,6 +55,11 @@ fn main() {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(min_width), px(min_height))),
+            // GPUI draws an inactive window at about 30 fps by default. People watch the game
+            // while another app has focus (a chat, a guide), so keep full rate. In Low Power
+            // Mode allow 60 fps, which is what consoles send, instead of GPUI's 30.
+            inactive_frame_interval: None,
+            low_power_frame_interval: Some(std::time::Duration::from_micros(16_667)),
             titlebar: Some(TitlebarOptions {
                 title: Some("PortaCap".into()),
                 ..TitleBar::title_bar_options()

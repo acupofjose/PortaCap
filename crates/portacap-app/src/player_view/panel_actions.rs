@@ -13,13 +13,12 @@ use crate::settings_sheet::{DeviceRow, PanelAction, PanelData};
 
 impl PlayerView {
     /// Copies what the panel shows out of the view.
+    ///
+    /// Cheap: it runs on every frame the sheet is drawn, which is every display refresh while
+    /// the sheet is open. The audio input list is the one fetched in the background when the
+    /// sheet opened or the devices changed, never listed here.
     pub(crate) fn panel_data(&self, cx: &App) -> PanelData {
-        let audio_inputs = if self.fake_scenario.is_some() {
-            Vec::new()
-        } else {
-            audio_passthrough::input_device_names()
-        };
-        self.panel_data_with_audio(audio_inputs, cx)
+        self.panel_data_with_audio(self.audio_input_names.clone(), cx)
     }
 
     /// Like [`Self::panel_data`], with the audio input list given (tests supply their own).
@@ -370,6 +369,23 @@ mod tests {
 
         update(&player, cx, |view, _, _| view.set_settings_open(false));
         assert!(!is_sheet_drawn(&mut draw(&player, cx)));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn video_is_paced_only_while_the_sheet_is_on_screen(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "pacing");
+        let is_paced_mode = |player: &TestPlayer, cx: &mut TestAppContext| {
+            read(player, cx, |view, cx| view.video_view.read(cx).is_ui_animating)
+        };
+        draw(&player, cx);
+        assert!(!is_paced_mode(&player, cx), "frames draw on arrival during play");
+        update(&player, cx, |view, _, _| view.set_settings_open(true));
+        draw(&player, cx);
+        assert!(is_paced_mode(&player, cx), "frames follow the display while the sheet shows");
+        update(&player, cx, |view, _, _| view.set_settings_open(false));
+        draw(&player, cx);
+        assert!(!is_paced_mode(&player, cx), "back to on-arrival once the sheet has gone");
         let _ = std::fs::remove_file(path);
     }
 

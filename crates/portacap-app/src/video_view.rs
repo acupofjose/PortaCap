@@ -2,10 +2,15 @@
 //! re-rendered for every frame, and notifying a leaf keeps GPUI from
 //! rebuilding the overlays 60 times a second.
 //!
-//! While frames are arriving the view redraws on every display refresh and takes the newest
-//! frame from the mailbox then, instead of redrawing the moment a frame arrives. A redraw off
-//! the display's beat can take the drawable the next refresh needs, which held UI animations
-//! (the settings sheet, button hovers) to 60 fps on a 120 Hz display while video played.
+//! Two ways to draw, chosen by the player view (`is_ui_animating`):
+//! - **On arrival** (normal play): each new frame redraws at once, for the lowest latency and
+//!   no dropped frames.
+//! - **On display refresh** (while the settings sheet or a dialog is open or sliding): the
+//!   view redraws on every display refresh and takes the newest frame then. Redraws off the
+//!   display's beat take the drawable the next refresh needs, which held UI animations to
+//!   60 fps on a 120 Hz display. Paced drawing costs up to one refresh of extra latency, and
+//!   drops a frame when two arrive between refreshes (a 120 fps stick on a 120 Hz display), so
+//!   it is used only while the UI is in front of the game. Measured 2026-11-24 on an MS2130.
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,7 +22,7 @@ use gpui::{Context, IntoElement, ObjectFit, Render, Window, div, prelude::*, px,
 
 use crate::frame_bridge::to_gpui_pixel_buffer;
 
-/// Keep redrawing on every display refresh for this long after the last new frame. Longer than
+/// While paced, keep redrawing on every display refresh for this long after the last new frame. Longer than
 /// any frame gap of a live source (a 24 fps source is 42 ms), so pacing never stops mid-stream;
 /// short enough that a stopped source lets the window go idle.
 const PACING_HOLD: Duration = Duration::from_millis(250);
@@ -39,6 +44,9 @@ pub struct VideoView {
     /// Height in logical pixels the title bar and status bar take from the window. The picture
     /// is placed in what is left, so integer and 1:1 scaling stay exact.
     pub reserved_height: f32,
+    /// Set by the player while UI over the picture is open or animating; then frames are drawn
+    /// on display refreshes instead of on arrival.
+    pub is_ui_animating: bool,
 }
 
 impl VideoView {
@@ -58,6 +66,7 @@ impl VideoView {
             scaling_mode,
             aspect_override,
             reserved_height: 0.0,
+            is_ui_animating: false,
         }
     }
 
@@ -71,7 +80,7 @@ impl VideoView {
     /// Whether the view is redrawing on every display refresh. Then a frame arriving needs no
     /// wake-up: the next refresh picks it up.
     pub fn is_paced(&self) -> bool {
-        self.last_new_frame_at.is_some_and(|at| at.elapsed() < PACING_HOLD)
+        self.is_ui_animating && self.last_new_frame_at.is_some_and(|at| at.elapsed() < PACING_HOLD)
     }
 
     /// Takes the newest frame from the mailbox, if any, and records how long

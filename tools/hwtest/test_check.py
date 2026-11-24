@@ -22,9 +22,10 @@ def started(seconds, mode="1920×1080 · 60.00 fps · 420v", speed="Super", audi
                 outcome="Exact", usb_speed=speed, audio_running=audio, audio_problem="None")
 
 
-def stats(seconds, arrival=60.0, buffer=30.0, underruns=0, skipped=0):
+def stats(seconds, arrival=60.0, buffer=30.0, underruns=0, skipped=0, lost=None):
+    extra = {} if lost is None else {"lost_pictures": lost}
     return line(seconds, "stats", arrival_fps=f"{arrival}", content_fps=f"{arrival}", jitter_ms="2.0",
-                latency_p95_ms="8.0", skipped=skipped, audio_running=True,
+                latency_p95_ms="8.0", skipped=skipped, **extra, audio_running=True,
                 audio_buffer_ms=f"{buffer}", audio_underruns=underruns, av_offset_ms=0)
 
 
@@ -56,6 +57,22 @@ class StepTests(unittest.TestCase):
         result = run("baseline", lines)
         self.assertFalse(result["arrival fps within 5% of the mode"])
         self.assertFalse(result["audio underruns <= 2"])
+
+    def test_baseline_judges_lost_pictures_not_dropped_copies(self):
+        head = [started(0), line(0.3, "signal", presence="live")]
+        copies_only = head + [stats(2 * i, skipped=80 * i, lost=2) for i in range(1, 6)]
+        self.assertTrue(run("baseline", copies_only)["lost pictures <= 30"])
+        real_losses = head + [stats(2 * i, skipped=80 * i, lost=20 * i) for i in range(1, 6)]
+        self.assertFalse(run("baseline", real_losses)["lost pictures <= 30"])
+
+    def test_full_screen_switches_do_not_count(self):
+        lines = [started(0), line(0.3, "signal", presence="live"), stats(2, lost=0),
+                 line(3, "fullscreen", state="enter"), stats(4, lost=20), stats(6, lost=34), stats(8, lost=35)]
+        self.assertTrue(run("baseline", lines)["lost pictures <= 30"])
+
+    def test_old_logs_without_lost_pictures_fall_back_to_skipped(self):
+        lines = [started(0), line(0.3, "signal", presence="live")] + [stats(2 * i, skipped=50) for i in range(1, 6)]
+        self.assertFalse(run("baseline", lines)["lost pictures <= 30"])
 
     def test_hotplug_needs_the_whole_sequence(self):
         good = [line(0, "devices", count=1, names="[]"), started(0.1), line(10, "devices", count=0, names="[]"),
