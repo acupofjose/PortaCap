@@ -115,10 +115,13 @@ jobs:
         if: ${{ env.PORTACAP_SIGNING_IDENTITY != '-' }}
         run: |
           profile=portacap-notary
-          if xcrun notarytool history --keychain-profile "$profile" >/dev/null 2>&1; then
+          # Keep notarytool's own message: "no profile", "keychain locked" and "bad
+          # password" need different fixes, and a bare notice hides which one it is.
+          if check_output="$(xcrun notarytool history --keychain-profile "$profile" 2>&1)"; then
             packaging/macos/notarize.sh dist "$profile"
           else
-            echo "::notice::No notarytool keychain profile '$profile'; skipping notarization."
+            echo "::notice::Skipping notarization: notarytool could not use keychain profile '$profile' as $(whoami)."
+            echo "$check_output" | head -n 5
           fi
 
       - name: Smoke test with the fake device
