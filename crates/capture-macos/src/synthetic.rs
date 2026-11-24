@@ -145,8 +145,9 @@ fn run_fake_device(
             return;
         };
         let arrival_micros = monotonic_micros();
-        let (mean_luma, fingerprint) = buffer.luma_summary();
-        let sample = FrameSample { arrival_micros, mean_luma, fingerprint };
+        let luma = buffer.luma_summary();
+        let sample =
+            FrameSample { arrival_micros, is_blank: luma.is_blank, fingerprint: luma.fingerprint };
         sinks.deliver(CapturedFrame { buffer, sample });
     }
 }

@@ -94,3 +94,14 @@ The GPUI version has not changed, so D-001 still holds. Examples, tests and docs
 are left out of `vendor/gpui` to keep it small (3 MB). **When bumping GPUI, re-apply the patch
 to the new `shaders.metal`, or drop the vendor directory if upstream gains a sampler option.**
 Licence: GPUI is Apache-2.0; `vendor/gpui/LICENSE-APACHE` stays with it.
+
+## D-013 — "No picture" means black across the whole frame
+
+The black-frame check first averaged a 16×9 grid of sample points and called anything darker
+than video black "no picture". A game at night has a low average but is still a picture, so it
+wrongly raised the HDCP help. Now every luma byte of the frame is scanned
+(`capture-core/src/luma_plane.rs`), and a frame is blank only when no pixel is above
+`BLANK_LUMA_MAX` (24); the picture counts as blank only when the last 30 frames all were. A
+HUD, a moon or a torch is enough to say "picture". Cost: a frame with content usually stops
+within the first rows; a truly black 1080p frame reads about 2 MB, well under a millisecond.
+The sparse grid is still used, only for the repeat-frame fingerprint.

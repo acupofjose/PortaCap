@@ -27,8 +27,9 @@ pub fn monotonic_micros() -> u64 {
 pub struct FrameSample {
     /// When the capture callback saw the frame, in monotonic microseconds.
     pub arrival_micros: u64,
-    /// Average brightness of a few sampled luma bytes (0–255).
-    pub mean_luma: u8,
+    /// True when no pixel of the whole frame was brighter than black
+    /// (see [`crate::luma_plane`]).
+    pub is_blank: bool,
     /// Cheap hash of sampled pixels. Equal hashes on neighbours mean the
     /// source repeated a frame (for example a 30 fps game in a 60 fps signal).
     pub fingerprint: u64,
@@ -47,8 +48,8 @@ pub struct CadenceSnapshot {
     pub worst_interval_ms: f64,
     /// 95th percentile of arrival-to-paint time, in milliseconds.
     pub latency_p95_ms: Option<f64>,
-    /// Average brightness of the last frames (0–255).
-    pub recent_mean_luma: u8,
+    /// True when the last frames were all blank (black across the whole picture).
+    pub is_recent_picture_blank: bool,
     /// Milliseconds since the last frame arrived, if any ever did.
     pub milliseconds_since_last_frame: Option<f64>,
     /// Frames seen since the tracker was created.
@@ -102,7 +103,7 @@ impl CadenceTracker {
             worst_interval_ms: intervals.iter().copied().fold(0.0, f64::max) / 1000.0,
             latency_p95_ms: percentile_95(&self.paint_latencies_micros)
                 .map(|micros| micros as f64 / 1000.0),
-            recent_mean_luma: self.recent_mean_luma(),
+            is_recent_picture_blank: self.is_recent_picture_blank(),
             milliseconds_since_last_frame: self
                 .samples
                 .back()
@@ -144,20 +145,13 @@ impl CadenceTracker {
             .collect()
     }
 
-    fn recent_mean_luma(&self) -> u8 {
+    /// True when the last frames (about half a second at 60 fps) were all blank. One frame
+    /// with any content is enough to say "picture", so a fade to black in a game does not
+    /// count until it has lasted.
+    fn is_recent_picture_blank(&self) -> bool {
         const RECENT_FRAMES: usize = 30;
-        let recent: Vec<u32> = self
-            .samples
-            .iter()
-            .rev()
-            .take(RECENT_FRAMES)
-            .map(|sample| u32::from(sample.mean_luma))
-            .collect();
-        if recent.is_empty() {
-            return 0;
-        }
-        let average = recent.iter().sum::<u32>() / recent.len() as u32;
-        u8::try_from(average).unwrap_or(u8::MAX)
+        !self.samples.is_empty()
+            && self.samples.iter().rev().take(RECENT_FRAMES).all(|sample| sample.is_blank)
     }
 }
 
@@ -194,10 +188,39 @@ mod tests {
         for frame in 0..frames {
             tracker.record_frame(FrameSample {
                 arrival_micros: frame * SIXTY_FPS_MICROS,
-                mean_luma: 120,
+                is_blank: false,
                 fingerprint: fingerprint_for(frame),
             });
         }
+    }
+
+    fn record_blank_pattern(tracker: &mut CadenceTracker, is_blank_for: impl Fn(u64) -> bool) {
+        for frame in 0..60 {
+            tracker.record_frame(FrameSample {
+                arrival_micros: frame * SIXTY_FPS_MICROS,
+                is_blank: is_blank_for(frame),
+                fingerprint: frame,
+            });
+        }
+    }
+
+    #[test]
+    fn all_blank_recent_frames_mean_blank_picture() {
+        let mut tracker = CadenceTracker::new();
+        record_blank_pattern(&mut tracker, |_| true);
+        assert!(tracker.snapshot(60 * SIXTY_FPS_MICROS).is_recent_picture_blank);
+    }
+
+    #[test]
+    fn one_recent_frame_with_content_means_picture() {
+        let mut tracker = CadenceTracker::new();
+        record_blank_pattern(&mut tracker, |frame| frame != 50);
+        assert!(!tracker.snapshot(60 * SIXTY_FPS_MICROS).is_recent_picture_blank);
+    }
+
+    #[test]
+    fn no_frames_is_not_a_blank_picture() {
+        assert!(!CadenceTracker::new().snapshot(0).is_recent_picture_blank);
     }
 
     #[test]

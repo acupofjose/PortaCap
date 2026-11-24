@@ -9,9 +9,6 @@ use std::time::{Duration, Instant};
 use crate::cadence::CadenceSnapshot;
 use crate::video_mode::VideoMode;
 
-/// Video-range black is luma 16. A frame this dark for half a second is
-/// almost always "no picture" (HDCP block or console asleep), not a dark game.
-const BLACK_LUMA_THRESHOLD: u8 = 17;
 /// No frame for this long counts as "no frames".
 const NO_FRAMES_AFTER_MS: f64 = 1000.0;
 /// Frames needed before we judge brightness.
@@ -177,7 +174,8 @@ impl SignalReport {
 }
 
 /// Classifies the picture: not capturing, frames stopped, black (likely HDCP or a
-/// sleeping console), or live. Black is only judged after enough frames to average.
+/// sleeping console), or live. Black means every pixel of the recent frames was black,
+/// and is only judged once enough frames have arrived.
 fn presence_from(cadence: &CadenceSnapshot, is_capturing: bool) -> SignalPresence {
     if !is_capturing {
         return SignalPresence::NotCapturing;
@@ -188,7 +186,7 @@ fn presence_from(cadence: &CadenceSnapshot, is_capturing: bool) -> SignalPresenc
         return SignalPresence::NoFrames;
     }
     let has_enough_frames = cadence.total_frames >= MIN_FRAMES_FOR_BLACK_CHECK;
-    if has_enough_frames && cadence.recent_mean_luma <= BLACK_LUMA_THRESHOLD {
+    if has_enough_frames && cadence.is_recent_picture_blank {
         return SignalPresence::Black;
     }
     SignalPresence::Live
@@ -224,7 +222,7 @@ mod tests {
         CadenceSnapshot {
             arrival_fps: 59.98,
             content_fps: 29.7,
-            recent_mean_luma: 90,
+            is_recent_picture_blank: false,
             milliseconds_since_last_frame: Some(10.0),
             total_frames: 600,
             ..CadenceSnapshot::default()
@@ -241,7 +239,7 @@ mod tests {
 
     #[test]
     fn black_frames_need_help() {
-        let cadence = CadenceSnapshot { recent_mean_luma: 16, ..live_cadence() };
+        let cadence = CadenceSnapshot { is_recent_picture_blank: true, ..live_cadence() };
         let report = SignalReport::infer(&cadence, None, None, true);
         assert_eq!(report.presence, SignalPresence::Black);
         assert!(report.presence.needs_help());

@@ -3,14 +3,13 @@
 use std::ffi::c_void;
 use std::ptr::NonNull;
 
-use capture_core::FourCc;
+use capture_core::{FourCc, LumaPlane, LumaSummary};
 
 use crate::ffi;
 
-/// Number of sample points across and down used for the brightness check
-/// and the repeat-frame fingerprint. 16×9 = 144 bytes read per frame.
-const SAMPLE_COLUMNS: usize = 16;
-const SAMPLE_ROWS: usize = 9;
+/// Returned when a frame cannot be read: not blank (so a read failure never triggers the
+/// "no picture" help) and a fingerprint of zero.
+const UNREADABLE_FRAME: LumaSummary = LumaSummary { is_blank: false, fingerprint: 0 };
 
 /// An owned reference to a `CVPixelBuffer`. Cloning retains, dropping releases.
 pub struct PixelBuffer {
@@ -69,16 +68,17 @@ impl PixelBuffer {
         FourCc(unsafe { ffi::CVPixelBufferGetPixelFormatType(self.raw.as_ptr()) })
     }
 
-    /// Average brightness and a fingerprint of a sparse grid of luma bytes.
+    /// Whether the whole picture is black, and a fingerprint for spotting repeated frames.
     ///
-    /// Used for "is the picture black?" (HDCP) and "did the picture change?"
-    /// (game frame rate). Returns `(0, 0)` if the buffer cannot be locked.
-    pub fn luma_summary(&self) -> (u8, u64) {
+    /// Used for "is there a picture?" (HDCP, sleeping console) and "did the picture
+    /// change?" (game frame rate). The scan itself is safe code in `capture_core`; this
+    /// only lends it the locked luma bytes. Unreadable frames count as not blank.
+    pub fn luma_summary(&self) -> LumaSummary {
         let raw = self.raw.as_ptr();
         // SAFETY: `raw` is live; a read-only lock is released below on every path.
         let lock_result = unsafe { ffi::CVPixelBufferLockBaseAddress(raw, ffi::LOCK_READ_ONLY) };
         if lock_result != ffi::CV_RETURN_SUCCESS {
-            return (0, 0);
+            return UNREADABLE_FRAME;
         }
         let summary = self.summarise_locked_luma();
         // SAFETY: balanced with the successful lock above.
@@ -86,8 +86,8 @@ impl PixelBuffer {
         summary
     }
 
-    /// Reads the sample grid. Must only be called while the base address is locked.
-    fn summarise_locked_luma(&self) -> (u8, u64) {
+    /// Reads the luma plane. Must only be called while the base address is locked.
+    fn summarise_locked_luma(&self) -> LumaSummary {
         let raw = self.raw.as_ptr();
         // SAFETY: the buffer is locked by our caller, so the plane pointers and
         // sizes are valid until it unlocks.
@@ -100,8 +100,8 @@ impl PixelBuffer {
                     1,
                 )
             } else {
-                // Packed 4:2:2 (yuvs): luma is every second byte. Close enough
-                // for brightness and change detection.
+                // Packed 4:2:2 (yuvs): luma is every second byte. Our output is always
+                // NV12, so this path only matters for odd devices.
                 (
                     ffi::CVPixelBufferGetBaseAddress(raw),
                     ffi::CVPixelBufferGetBytesPerRow(raw),
@@ -110,38 +110,18 @@ impl PixelBuffer {
                 )
             }
         };
-        if base.is_null() || rows == 0 || bytes_per_row == 0 {
-            return (0, 0);
+        let Some(plane_length) = rows.checked_mul(bytes_per_row) else { return UNREADABLE_FRAME };
+        if base.is_null() || plane_length == 0 {
+            return UNREADABLE_FRAME;
         }
-        let width = self.width();
-        // The plane holds exactly `rows * bytes_per_row` bytes. A USB device is outside our
-        // control, so every read below is checked against this instead of trusting that
-        // `width` and the pixel layout agree with the row stride.
-        let Some(plane_length) = rows.checked_mul(bytes_per_row) else { return (0, 0) };
-        let mut luma_total: u32 = 0;
-        // FNV-1a: tiny, fast, and good enough to tell two frames apart.
-        let mut fingerprint: u64 = 0xcbf2_9ce4_8422_2325;
-        for sample_row in 0..SAMPLE_ROWS {
-            let row = (sample_row * 2 + 1) * rows / (SAMPLE_ROWS * 2);
-            for sample_column in 0..SAMPLE_COLUMNS {
-                let column = (sample_column * 2 + 1) * width / (SAMPLE_COLUMNS * 2);
-                let column_offset = column * bytes_per_pixel;
-                let offset = row * bytes_per_row + column_offset;
-                // An unexpected layout (stride narrower than the width suggests) would
-                // otherwise read past the plane; skip such samples instead.
-                if column_offset >= bytes_per_row || offset >= plane_length {
-                    continue;
-                }
-                // SAFETY: the check above keeps `offset` inside the locked plane of
-                // `plane_length` bytes starting at `base`.
-                let value = unsafe { *base.cast::<u8>().add(offset) };
-                luma_total += u32::from(value);
-                fingerprint = (fingerprint ^ u64::from(value)).wrapping_mul(0x0100_0000_01b3);
-            }
-        }
-        let sample_count = (SAMPLE_ROWS * SAMPLE_COLUMNS) as u32;
-        let mean = u8::try_from(luma_total / sample_count).unwrap_or(u8::MAX);
-        (mean, fingerprint)
+        // SAFETY: while locked, CoreVideo guarantees `rows * bytes_per_row` readable bytes
+        // at `base`, and the read-only lock means nobody writes them while we look. The
+        // slice does not outlive this function, which runs before the unlock.
+        let bytes = unsafe { std::slice::from_raw_parts(base.cast::<u8>(), plane_length) };
+        // `LumaPlane::new` refuses a width that does not fit the stride, so a device
+        // reporting an odd layout cannot make the scan read past the plane.
+        LumaPlane::new(bytes, bytes_per_row, rows, self.width(), bytes_per_pixel)
+            .map_or(UNREADABLE_FRAME, |plane| plane.summarise())
     }
 }
 

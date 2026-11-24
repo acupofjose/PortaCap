@@ -66,8 +66,9 @@ impl VideoSampleDelegate {
         let Some(buffer) = (unsafe { PixelBuffer::retain_from_raw(raw_image) }) else {
             return;
         };
-        let (mean_luma, fingerprint) = buffer.luma_summary();
-        let sample = FrameSample { arrival_micros, mean_luma, fingerprint };
+        let luma = buffer.luma_summary();
+        let sample =
+            FrameSample { arrival_micros, is_blank: luma.is_blank, fingerprint: luma.fingerprint };
         self.ivars().sinks.deliver(CapturedFrame { buffer, sample });
     }
 }

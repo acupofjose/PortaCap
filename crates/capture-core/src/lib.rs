@@ -10,6 +10,7 @@ pub mod delivery;
 pub mod device;
 pub mod error;
 pub mod fourcc;
+pub mod luma_plane;
 pub mod mailbox;
 pub mod negotiation;
 pub mod signal_info;
@@ -21,6 +22,7 @@ pub use delivery::delivery_shortfall;
 pub use device::{CaptureDevice, UsbIds, device_to_start};
 pub use error::CaptureError;
 pub use fourcc::FourCc;
+pub use luma_plane::{BLANK_LUMA_MAX, LumaPlane, LumaSummary};
 pub use mailbox::FrameMailbox;
 pub use negotiation::{
     ModeChoice, NegotiationOutcome, NegotiationPreferences, SavedMode, choose_mode,
