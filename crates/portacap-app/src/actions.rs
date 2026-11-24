@@ -26,6 +26,10 @@ actions!(
         AudioLater,
         AudioEarlier,
         NextAudioInput,
+        ReportIssue,
+        ShowLicenses,
+        CheckForUpdates,
+        ShowAbout,
     ]
 );
 
@@ -53,7 +57,28 @@ pub fn register(cx: &mut App) {
         KeyBinding::new("[", AudioEarlier, player),
         KeyBinding::new("shift-a", NextAudioInput, player),
     ]);
-    cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
+    cx.on_action(|_: &Quit, cx: &mut App| quit(cx));
+}
+
+/// Closes every window, then quits.
+///
+/// Quitting with the window still open logged "handling active status change for window:
+/// window not found": while the app terminates, AppKit tells the window it lost focus, GPUI
+/// queues that news for the window, and GPUI has already dropped the window by the time the
+/// queue runs. A window closed first has no AppKit delegate left to send it. Closing it also
+/// drops the player view, which saves the window size and other settings.
+///
+/// Deferred because ⌘Q arrives while GPUI is updating the window, and a window cannot be
+/// updated (here: closed) again from inside its own update.
+fn quit(cx: &mut App) {
+    cx.defer(|cx| {
+        for window in cx.windows() {
+            if let Err(error) = window.update(cx, |_, window, _| window.remove_window()) {
+                tracing::warn!(%error, "could not close the window before quitting");
+            }
+        }
+        cx.quit();
+    });
 }
 
 /// Fills the macOS menu bar. Without this the app has no menus at all, and macOS shows
@@ -105,6 +130,17 @@ pub fn register_menus(cx: &mut App) {
                 MenuItem::action("Full Screen", ToggleFullScreen),
                 MenuItem::action("Stats Overlay", ToggleStats),
                 MenuItem::action("Status Bar", ToggleInfo),
+            ],
+        },
+        Menu {
+            name: "Help".into(),
+            disabled: false,
+            items: vec![
+                MenuItem::action("Report an Issue…", ReportIssue),
+                MenuItem::action("Open Source Licenses", ShowLicenses),
+                MenuItem::separator(),
+                MenuItem::action("Check for Updates…", CheckForUpdates),
+                MenuItem::action("About PortaCap", ShowAbout),
             ],
         },
     ]);

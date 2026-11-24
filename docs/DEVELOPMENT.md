@@ -64,6 +64,13 @@ cargo test                                               # anywhere: portable cr
 
 Code conventions (for people and AI coding agents) are in [`CLAUDE.md`](../CLAUDE.md).
 
+After changing dependencies (anything that changes `Cargo.lock`), regenerate the list of open
+source libraries shown under Help › Open Source Licenses; CI fails while it is out of date:
+
+```sh
+python3 scripts/third_party_licenses.py
+```
+
 ## Continuous integration
 
 On GitHub, `.github/workflows/ci.yml` runs format, clippy and tests on Linux and on a

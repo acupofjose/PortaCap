@@ -136,13 +136,12 @@ The sparse grid is still used, only for the repeat-frame fingerprint.
 
 ## D-015 — Settings in a sheet, info in a status bar, kit title bar
 
-- **Settings sheet:** gpui-kit draws sheets in a layer of its root view, not inside ours, so
-  the sheet's content is its own small view (`SettingsSheet`) that observes the player view and
-  redraws when it changes. It still draws from `PanelData` and sends `PanelAction`s back, so
-  what a click does stays in `panel_actions.rs`. The player keeps `is_settings_open` as the truth
-  and shows or hides the sheet one frame later (`defer_in`), because the root view must not be
-  changed while it draws. The sheet's own close (Esc, ✕, click beside it) reports back through
-  `on_close`.
+- **Settings sheet:** the sheet's content is its own small view (`SettingsSheet`) that draws
+  from `PanelData` and sends `PanelAction`s back, so what a click does stays in
+  `panel_actions.rs`. The player draws the sheet's frame itself (`chrome.rs`): a panel sliding
+  in from the left over a dimmed backdrop, animated both ways with gpui-kit's `Presence`.
+  gpui-kit's own sheet was used first, but it only animates opening and vanishes at once on
+  close (2026-11-24). `Esc`, the ✕ and a click on the backdrop close it.
 - **Status bar instead of the info panel:** the info panel covered a third of the game. The
   status bar sits under the picture and shows only what matters at a glance; the long details
   (HDMI signal lines, audio notes) moved to the sheet's Info tab, the mode list to the Video tab,
@@ -152,3 +151,34 @@ The sparse grid is still used, only for the repeat-frame fingerprint.
 - **Picture placement:** the bars take height from the window, so the video view is told how
   much (`reserved_height`) and places the picture in the rest. A flex layout alone would not
   keep integer and 1:1 scaling exact.
+
+## D-016 — Help menu, app name, quitting, remembered window
+
+- **App name in the menu bar:** `build.rs` embeds a small `Info.plist` (`CFBundleName`
+  "PortaCap") in the executable's `__TEXT,__info_plist` section. Unbundled runs (`cargo run`)
+  showed the executable name "portacap": on macOS 26, setting `NSProcessInfo.processName` at
+  start-up came too late, because Launch Services had already registered the name. Checked
+  with screenshots of the menu bar before and after. Inside `PortaCap.app` the bundle's own
+  `Info.plist` wins.
+- **Quitting:** ⌘Q closes the window, then quits, both deferred to the end of the current
+  update. Quitting with the window open logged "handling active status change for window:
+  window not found" for the user (AppKit reports the focus loss, GPUI queues it for the
+  window, and GPUI has dropped the window by the time the queue runs). A closed window has no
+  AppKit delegate left. The error did not reproduce here, so the fix is reasoned from GPUI's
+  code (`gpui-pre-macos` `window.rs`, `App::shutdown`) and not confirmed.
+- **Saved on close:** the player view saves the settings when it is released, which covers
+  the window size (the restore size, so full screen is not saved) and anything changed since
+  the last save.
+- **Stats overlay:** dragged by hand-tracked mouse events (down on the box, move and up on the
+  whole window). Its place is stored as the gap to the picture's top-right corner, so the
+  default corner holds when the window is resized, and is clamped so part of it is always
+  inside the picture.
+- **Help menu:** handled at the application level and shown as gpui-kit dialogs, deferred
+  because menu actions arrive while the window is being updated.
+  - *Check for Updates* runs `/usr/bin/curl` against the GitHub releases API on a background
+    thread, only when chosen. One request does not justify an HTTP and TLS stack in the app.
+    GitHub's 404 for "latest release" means none is published yet and is shown as such.
+  - *Open Source Licenses* lists every library compiled into the app, generated from
+    `Cargo.lock` by `scripts/third_party_licenses.py` and checked in. CI checks it is current.
+  - *About* shows version, commit, build date and profile (from `build.rs`), the macOS version,
+    and the GPUI and gpui-kit versions, with a button to copy them for a bug report.

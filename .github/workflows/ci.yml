@@ -37,6 +37,8 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test
+      - name: Open source licence list is current
+        run: python3 scripts/third_party_licenses.py --check
       - name: Hardware-test log checker
         run: python3 -m unittest discover tools/hwtest
 

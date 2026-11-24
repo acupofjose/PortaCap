@@ -13,6 +13,15 @@ use serde::{Deserialize, Serialize};
 const MIN_REFRESH_HZ: f64 = 24.0;
 /// Highest frame-rate ceiling accepted from the settings file (fastest panels today).
 const MAX_REFRESH_HZ: f64 = 500.0;
+/// Smallest window size restored from the settings file, in logical pixels.
+pub const MIN_WINDOW_SIZE: (f32, f32) = (480.0, 270.0);
+/// Largest window size restored from the settings file (an 8K display, generously).
+const MAX_WINDOW_EDGE: f32 = 16_384.0;
+/// Gap between the stats overlay and the picture's top-right corner by default.
+const OVERLAY_MARGIN: f32 = 8.0;
+/// How much of the stats overlay must stay inside the picture when it is dragged, so it
+/// can always be grabbed again.
+const OVERLAY_GRAB_MARGIN: f32 = 48.0;
 
 /// Everything PortaCap remembers between launches.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -48,10 +57,74 @@ pub struct Settings {
     pub show_stats: bool,
     /// Whether the status bar (device, mode, signal, audio) is shown under the picture.
     pub show_status_bar: bool,
+    /// Window size when PortaCap last closed (not full screen). `None` before the first run.
+    pub window_size: Option<WindowSize>,
+    /// Where the stats overlay was dragged to.
+    pub stats_overlay: OverlayOffset,
     /// Where this struct is saved. `None` means the standard location; tests
     /// point it at a temporary file so they never touch the real settings.
     #[serde(skip)]
     pub file: Option<PathBuf>,
+}
+
+/// Size of the window's content in logical pixels.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct WindowSize {
+    /// Width in logical pixels.
+    pub width: f32,
+    /// Height in logical pixels.
+    pub height: f32,
+}
+
+impl WindowSize {
+    /// The size, or `None` if no window could have had it (not a number, too small, too large).
+    pub fn sanitized(self) -> Option<Self> {
+        let is_usable = |value: f32, minimum: f32| {
+            value.is_finite() && (minimum..=MAX_WINDOW_EDGE).contains(&value)
+        };
+        let is_valid =
+            is_usable(self.width, MIN_WINDOW_SIZE.0) && is_usable(self.height, MIN_WINDOW_SIZE.1);
+        is_valid.then_some(self)
+    }
+}
+
+/// Where a floating overlay sits, as the gap between its top-right corner and the top-right
+/// corner of the picture area. Measured from the right so the default (top right) stays in
+/// the corner when the window is resized.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct OverlayOffset {
+    /// Gap to the right edge, in logical pixels.
+    pub right: f32,
+    /// Gap to the top edge, in logical pixels.
+    pub top: f32,
+}
+
+impl Default for OverlayOffset {
+    fn default() -> Self {
+        Self { right: OVERLAY_MARGIN, top: OVERLAY_MARGIN }
+    }
+}
+
+impl OverlayOffset {
+    /// The offset moved by a mouse drag of `(delta_x, delta_y)`: right and down are positive.
+    #[must_use]
+    pub fn dragged(self, delta_x: f32, delta_y: f32) -> Self {
+        Self { right: self.right - delta_x, top: self.top + delta_y }
+    }
+
+    /// The offset kept inside an area of `area_width` × `area_height`, so at least a grab
+    /// handle's worth of the overlay stays visible after the window shrinks. Not-a-number
+    /// values from a hand-edited file fall back to the default.
+    #[must_use]
+    pub fn clamped(self, area_width: f32, area_height: f32) -> Self {
+        if !self.right.is_finite() || !self.top.is_finite() {
+            return Self::default();
+        }
+        let max_right = (area_width - OVERLAY_GRAB_MARGIN).max(0.0);
+        let max_top = (area_height - OVERLAY_GRAB_MARGIN).max(0.0);
+        Self { right: self.right.clamp(0.0, max_right), top: self.top.clamp(0.0, max_top) }
+    }
 }
 
 /// A hand-picked mode, stored by value (see `capture_core::SavedMode`).
@@ -94,6 +167,8 @@ impl Default for Settings {
             display_refresh_hz: 120.0,
             show_stats: false,
             show_status_bar: true,
+            window_size: None,
+            stats_overlay: OverlayOffset::default(),
             file: None,
         }
     }
@@ -127,6 +202,10 @@ impl Settings {
             || !(MIN_REFRESH_HZ..=MAX_REFRESH_HZ).contains(&self.display_refresh_hz)
         {
             self.display_refresh_hz = defaults.display_refresh_hz;
+        }
+        self.window_size = self.window_size.and_then(WindowSize::sanitized);
+        if !self.stats_overlay.right.is_finite() || !self.stats_overlay.top.is_finite() {
+            self.stats_overlay = defaults.stats_overlay;
         }
         self
     }
@@ -205,6 +284,40 @@ mod tests {
         let sanitized = loaded.sanitized();
         assert!((sanitized.volume - 0.25).abs() < f32::EPSILON);
         assert!((sanitized.display_refresh_hz - 60.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn unusable_window_sizes_are_dropped() {
+        let tiny = WindowSize { width: 10.0, height: 10.0 };
+        let huge = WindowSize { width: 1e9, height: 720.0 };
+        let broken = WindowSize { width: f32::NAN, height: 720.0 };
+        let normal = WindowSize { width: 1280.0, height: 720.0 };
+        assert_eq!(tiny.sanitized(), None);
+        assert_eq!(huge.sanitized(), None);
+        assert_eq!(broken.sanitized(), None);
+        assert_eq!(normal.sanitized(), Some(normal));
+    }
+
+    #[test]
+    fn overlay_defaults_to_the_top_right_corner() {
+        let offset = OverlayOffset::default();
+        assert!(offset.right < 20.0 && offset.top < 20.0, "{offset:?}");
+    }
+
+    #[test]
+    fn dragging_right_and_down_moves_towards_the_right_edge_and_down() {
+        let offset = OverlayOffset { right: 100.0, top: 10.0 }.dragged(30.0, 20.0);
+        assert!((offset.right - 70.0).abs() < f32::EPSILON);
+        assert!((offset.top - 30.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn overlay_stays_grabbable_inside_the_picture() {
+        let far = OverlayOffset { right: 5000.0, top: -40.0 }.clamped(800.0, 600.0);
+        assert!(far.right <= 800.0 - OVERLAY_GRAB_MARGIN, "{far:?}");
+        assert!(far.top >= 0.0, "{far:?}");
+        let broken = OverlayOffset { right: f32::NAN, top: 0.0 }.clamped(800.0, 600.0);
+        assert_eq!(broken, OverlayOffset::default());
     }
 
     #[test]

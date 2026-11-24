@@ -49,8 +49,9 @@ bottom left) to slide in the settings sheet from the left. Tabs: **Video** (capt
 mode or automatic), **Picture** (scaling, aspect, frame-rate ceiling, compressed modes), **Audio**
 (audio input or automatic, sound, volume, delay), **Info** (stats overlay switch, device / HDMI
 signal / audio details, shortcuts). Choices save to `settings.json` at once. Esc, the ✕ or a
-click beside the sheet closes it. Code: `settings_sheet.rs` (drawing),
-`player_view/panel_actions.rs` (what clicks do), `player_view/chrome.rs` (opening the sheet).
+click beside the sheet closes it, and it slides out as it slid in. Code: `settings_sheet.rs`
+(the tabs), `player_view/panel_actions.rs` (what clicks do), `player_view/chrome.rs` (the
+sliding panel and backdrop).
 
 The title bar is gpui-kit's (`TitleBar`), drawn in a transparent macOS title area, with buttons
 for the status bar and settings; it is left out in full screen. The status bar (`I`, or the
@@ -58,8 +59,17 @@ title-bar button; saved, on by default) replaces the old info panel: device · m
 the left, the first warning in the middle, picture state and audio on the right. The picture is
 placed in the space between the two bars (`VideoView::reserved_height`).
 
-Known limit: while the sheet has keyboard focus, the player's single-key shortcuts (`,`, `F`,
-`I`...) do not reach the player; Esc closes the sheet first.
+The sheet is drawn inside the player view (not gpui-kit's sheet layer any more), so the
+single-key shortcuts should keep working while it is open; not yet checked by hand. Esc closes
+the sheet first, then leaves full screen.
+
+## Window, stats overlay and Help menu
+
+- The window reopens at the size it had when PortaCap last closed (`settings.window_size`).
+- The stats overlay (`Tab`) starts in the top-right corner and can be dragged; its place is
+  saved (`settings.stats_overlay`).
+- Help menu: Report an Issue, Open Source Licenses, Check for Updates, About (D-016).
+- Unbundled runs show "PortaCap" in the menu bar (embedded `Info.plist`, D-016).
 
 ## Device testing log
 
@@ -82,6 +92,7 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
 - 2026-11-24, branch `spike/gpui-kit` (D-014): GPUI moved to `gpui-pre` 0.3.14 with gpui-kit 0.11.0; the settings panel uses kit buttons, button groups, switches and group boxes. Fake-device smoke run (release): 60.0 fps arriving, 0 underruns, arrival→draw p95 7.3 ms. Panel screenshot checked with the fake device. **Not yet checked:** real capture stick, integer-scaling crispness with the re-applied shader patch, pointer hiding in full screen (now via `NSCursor`), clicking each control, bundle and TCC prompts on macOS 15.
 - 2026-11-24, same branch: settings moved to a gpui-kit sheet on the left with tabs, the info panel became a status bar (`I`), and the title bar is gpui-kit's. Fake-device screenshots checked with the sheet open and closed; the user clicked device switching in the first kit panel and it worked. **Not yet checked:** clicking each control in the sheet, the title-bar buttons, dragging the window by the new title bar, full screen without the title bar.
 - 2026-11-24, same branch: UI animations (sheet slide, hovers) ran at about 60 fps while video played, against 120 fps without video on a ProMotion display. Cause: each new video frame woke a redraw off the display's beat, which took the drawable the next display tick needed. Asking the `CAMetalDisplayLink` for 120 Hz did not help. Fix: while frames arrive, the video view redraws on every display tick (`request_animation_frame`) and takes the newest frame there; the capture wake-up only restarts it after idle. Fake device, release, sheet toggled every 1.5 s: median frame gap during the slide 16.6 ms → 8.3 ms with video (8.3 ms without); video still 60.0 fps, 0 skipped, arrival→draw p95 6.4 ms. The window now redraws at the display rate while video plays (about 25 µs of layout per frame). **Not yet checked:** a real capture stick, a 60 Hz external display.
+- 2026-11-24, same branch: the settings sheet slides out on close (own panel with gpui-kit's `Presence`; test checks it is still drawn and moving left 100 ms after closing, and gone after). Window size and stats-overlay position are remembered (tests: resize then close saves the size; dragging the overlay 300 px left and 200 px down moves it exactly and saves it). Help menu with Report an Issue, Open Source Licenses (433 libraries), Check for Updates and About (tests: About and Licenses dialogs open from a menu-style dispatch). Menu bar name: screenshots show "portacap" from the old binary and "PortaCap" from the new one. ⌘Q now closes the window first (test: Quit leaves no window and saves the settings). **Not yet checked:** the "window not found" error on ⌘Q did not reproduce here (Apple Event quit, Quit action from inside the window, sheet open), so the fix is unconfirmed; the dialogs, the sliding panel and overlay dragging were not looked at on screen, because the screen was in use; Check for Updates against GitHub was not run from the app (the repository has no release yet, so it should say so).
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.

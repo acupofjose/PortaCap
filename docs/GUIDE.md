@@ -16,7 +16,7 @@
 | Key | Action |
 |---|---|
 | `F` or `⌃⌘F` | full screen (`Esc` leaves) |
-| `Tab` | stats overlay (fps, jitter, latency, audio buffer) |
+| `Tab` | stats overlay (fps, jitter, latency, audio buffer); drag it anywhere, it stays there |
 | `I` | status bar under the picture: device, mode, signal, audio, warnings |
 | `,` or `⌘,` | settings sheet: video, picture, audio, and an Info tab with details and shortcuts |
 | `S` / `A` | next scaling mode / aspect override |
@@ -26,6 +26,11 @@
 | `[` / `]` | audio earlier / later |
 | `⇧A` | next audio input (remembered per device) |
 | `⌘Q` | quit |
+
+PortaCap remembers the window size and where you dragged the stats overlay. The **Help** menu
+has Report an Issue (opens the GitHub issues page), Open Source Licenses, Check for Updates
+(asks GitHub for the newest release; nothing is checked unless you choose it) and About, which
+shows the version and build and can copy them for a bug report.
 
 ## Travel tips
 

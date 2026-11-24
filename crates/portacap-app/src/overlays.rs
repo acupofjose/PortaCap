@@ -8,9 +8,9 @@ use gpui::{AnyElement, Div, FontWeight, IntoElement, SharedString, div, prelude:
 /// Translucent black behind overlay text.
 const PANEL_BACKGROUND: u32 = 0x0000_00c0;
 
-/// Small stats box in the top-left corner.
-pub fn stats_panel(lines: Vec<String>) -> AnyElement {
-    panel(lines).absolute().top_2().left_2().text_xs().into_any_element()
+/// Small stats box. The player view places it (the user can drag it around).
+pub fn stats_panel(lines: Vec<String>) -> Div {
+    panel(lines).text_xs()
 }
 
 /// A centred message with a title and steps, for "no picture" and friends.

@@ -218,7 +218,6 @@ mod tests {
     use fake_capture::Scenario;
     use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, Window, WindowHandle};
     use gpui_kit::base::Root;
-    use gpui_kit::component::WindowExt;
 
     use super::*;
     use crate::settings::Settings;
@@ -281,8 +280,7 @@ mod tests {
         update(player, cx, |view, _, cx| f(view, cx))
     }
 
-    /// Draws one frame, runs what it deferred (such as showing or hiding the sheet) and lets
-    /// the sheet's slide-in finish, then draws again.
+    /// Draws one frame, lets animations (such as the sheet's slide) finish, then draws again.
     fn draw(player: &TestPlayer, cx: &mut TestAppContext) -> VisualTestContext {
         let mut visual = VisualTestContext::from_window(player.window.into(), cx);
         visual.update(|window, cx| window.draw(cx).clear(cx));
@@ -293,9 +291,16 @@ mod tests {
         visual
     }
 
-    fn is_sheet_shown(player: &TestPlayer, cx: &mut TestAppContext) -> bool {
+    /// Draws one frame without letting time pass.
+    fn draw_now(player: &TestPlayer, cx: &mut TestAppContext) -> VisualTestContext {
         let mut visual = VisualTestContext::from_window(player.window.into(), cx);
-        visual.update(WindowExt::has_active_sheet)
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual
+    }
+
+    /// Whether the last drawn frame had the sheet in it.
+    fn is_sheet_drawn(visual: &mut VisualTestContext) -> bool {
+        visual.debug_bounds("settings-sheet").is_some()
     }
 
     #[gpui::test]
@@ -361,12 +366,28 @@ mod tests {
     fn settings_sheet_opens_and_closes(cx: &mut TestAppContext) {
         let (player, path) = open_view(cx, "sheet");
         update(&player, cx, |view, _, _| view.set_settings_open(true));
-        draw(&player, cx);
-        assert!(is_sheet_shown(&player, cx), "the sheet follows is_settings_open");
+        assert!(is_sheet_drawn(&mut draw(&player, cx)), "the sheet follows is_settings_open");
 
         update(&player, cx, |view, _, _| view.set_settings_open(false));
-        draw(&player, cx);
-        assert!(!is_sheet_shown(&player, cx));
+        assert!(!is_sheet_drawn(&mut draw(&player, cx)));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn settings_sheet_slides_out_before_it_goes(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "sheet-close");
+        update(&player, cx, |view, _, _| view.set_settings_open(true));
+        let open_x = draw(&player, cx).debug_bounds("settings-sheet").expect("open").origin.x;
+
+        update(&player, cx, |view, _, _| view.set_settings_open(false));
+        draw_now(&player, cx);
+        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        let mut visual = draw_now(&player, cx);
+        let sliding = visual.debug_bounds("settings-sheet").expect("still drawn while sliding out");
+        assert!(sliding.origin.x < open_x, "moving left: {sliding:?}");
+        assert!(sliding.right() > gpui::px(0.0), "not gone yet: {sliding:?}");
+
+        assert!(!is_sheet_drawn(&mut draw(&player, cx)), "gone once the slide finished");
         let _ = std::fs::remove_file(path);
     }
 
@@ -387,7 +408,7 @@ mod tests {
                 .expect("window alive");
             draw(&player, cx);
         }
-        assert!(is_sheet_shown(&player, cx));
+        assert!(is_sheet_drawn(&mut draw(&player, cx)));
         let _ = std::fs::remove_file(path);
     }
 
@@ -402,6 +423,113 @@ mod tests {
         assert!(bounds.origin.x >= gpui::px(0.0) && bounds.origin.y >= gpui::px(0.0), "{bounds:?}");
         assert!(bounds.right() <= window_size.width / 2.0, "sheet is on the left: {bounds:?}");
         assert!(bounds.bottom() <= window_size.height, "sheet fits down: {bounds:?}");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn stats_overlay_starts_top_right_and_its_drag_is_saved(cx: &mut TestAppContext) {
+        use gpui::{Modifiers, MouseButton, point, px};
+        let (player, path) = open_view(cx, "stats-drag");
+        update(&player, cx, |view, _, _| view.show_stats = true);
+        let window_size = gpui::size(px(1280.0), px(720.0));
+        VisualTestContext::from_window(player.window.into(), cx).simulate_resize(window_size);
+        let mut visual = draw(&player, cx);
+        let start = visual.debug_bounds("stats-overlay").expect("stats drawn");
+        assert!(start.right() > window_size.width - px(40.0), "top right: {start:?}");
+        assert!(start.origin.y < px(80.0), "top right: {start:?}");
+
+        let grab = start.center();
+        let drop = point(grab.x - px(300.0), grab.y + px(200.0));
+        visual.simulate_mouse_down(grab, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_move(drop, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(drop, MouseButton::Left, Modifiers::default());
+        let mut visual = draw(&player, cx);
+        let moved = visual.debug_bounds("stats-overlay").expect("stats drawn");
+        assert!((moved.origin.x - (start.origin.x - px(300.0))).abs() < px(1.0), "{moved:?}");
+        assert!((moved.origin.y - (start.origin.y + px(200.0))).abs() < px(1.0), "{moved:?}");
+
+        let text = std::fs::read_to_string(&path).expect("settings were written");
+        let saved: Settings = serde_json::from_str(&text).expect("settings parse");
+        assert!(
+            (saved.stats_overlay.right - (start_right(start, window_size) + 300.0)).abs() < 1.0
+        );
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Gap between a box and the right edge of the window, in logical pixels.
+    fn start_right(bounds: gpui::Bounds<gpui::Pixels>, window: gpui::Size<gpui::Pixels>) -> f32 {
+        f32::from(window.width - bounds.right())
+    }
+
+    #[gpui::test]
+    fn window_size_is_remembered_on_close(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "window-size");
+        let window_size = gpui::size(gpui::px(900.0), gpui::px(600.0));
+        VisualTestContext::from_window(player.window.into(), cx).simulate_resize(window_size);
+        draw(&player, cx);
+        let remembered = read(&player, cx, |view, _| view.settings.window_size);
+        let remembered = remembered.expect("size noted after a resize");
+        assert!((remembered.width - 900.0).abs() < 1.0, "{remembered:?}");
+
+        player.window.update(cx, |_, window, _| window.remove_window()).expect("window alive");
+        drop(player);
+        // Dropped entities are released when GPUI next flushes its effects.
+        cx.update(|_| {});
+        let text = std::fs::read_to_string(&path).expect("settings were saved on close");
+        let saved: Settings = serde_json::from_str(&text).expect("settings parse");
+        assert_eq!(saved.window_size, Some(remembered));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Sends `action` to the window as a menu item or shortcut would, then lets deferred
+    /// work run.
+    fn dispatch(player: &TestPlayer, cx: &mut TestAppContext, action: impl gpui::Action) {
+        let mut visual = VisualTestContext::from_window(player.window.into(), cx);
+        visual.update(|window, cx| window.dispatch_action(Box::new(action), cx));
+        visual.run_until_parked();
+    }
+
+    fn is_dialog_open(player: &TestPlayer, cx: &mut TestAppContext) -> bool {
+        use gpui_kit::component::WindowExt;
+        let mut visual = VisualTestContext::from_window(player.window.into(), cx);
+        visual.update(WindowExt::has_active_dialog)
+    }
+
+    #[gpui::test]
+    fn help_menu_opens_about_and_licenses(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "help");
+        cx.update(crate::help_menu::register);
+        for action in [
+            Box::new(crate::actions::ShowAbout) as Box<dyn gpui::Action>,
+            Box::new(crate::actions::ShowLicenses),
+        ] {
+            let mut visual = VisualTestContext::from_window(player.window.into(), cx);
+            visual.update(|window, cx| window.dispatch_action(action, cx));
+            visual.run_until_parked();
+            assert!(is_dialog_open(&player, cx), "dialog opened");
+            draw(&player, cx);
+            let mut visual = VisualTestContext::from_window(player.window.into(), cx);
+            visual.update(gpui_kit::component::WindowExt::close_dialog);
+            draw(&player, cx);
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn quit_closes_the_window_first_and_saves_settings(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "quit");
+        cx.update(crate::actions::register);
+        let window_size = gpui::size(gpui::px(1000.0), gpui::px(640.0));
+        VisualTestContext::from_window(player.window.into(), cx).simulate_resize(window_size);
+        draw(&player, cx);
+        dispatch(&player, cx, crate::actions::Quit);
+        drop(player);
+        cx.update(|_| {});
+        assert!(cx.update(|cx| cx.windows().is_empty()), "the window closed before quitting");
+        let text = std::fs::read_to_string(&path).expect("settings were saved");
+        let saved: Settings = serde_json::from_str(&text).expect("settings parse");
+        let saved_size = saved.window_size.expect("window size saved");
+        assert!((saved_size.width - 1000.0).abs() < 1.0, "{saved_size:?}");
         let _ = std::fs::remove_file(path);
     }
 

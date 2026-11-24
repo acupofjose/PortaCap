@@ -16,8 +16,8 @@ use fake_capture::Scenario;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FocusHandle, IntoElement, MouseMoveEvent, Render,
-    Window, div, prelude::*,
+    AnyElement, ClickEvent, Context, Entity, FocusHandle, IntoElement, MouseButton, MouseMoveEvent,
+    MouseUpEvent, Render, Subscription, Window, div, prelude::*,
 };
 
 use gpui_kit::component::{
@@ -29,12 +29,13 @@ use crate::actions::{self, PLAYER_CONTEXT};
 use crate::capture_control::{self, ActiveCapture, AudioState, StartPlan};
 use crate::help_text;
 use crate::overlays;
-use crate::settings::Settings;
+use crate::settings::{Settings, WindowSize};
 use crate::settings_sheet::SettingsSheet;
 use crate::video_view::VideoView;
 
 mod chrome;
 mod panel_actions;
+mod stats_overlay;
 mod telemetry;
 
 /// How often overlays and the "no picture" check refresh.
@@ -92,8 +93,6 @@ pub struct PlayerView {
     show_stats: bool,
     /// Whether the settings sheet should be on screen.
     is_settings_open: bool,
-    /// Set when `is_settings_open` changed and the sheet on screen must follow.
-    needs_sheet_sync: bool,
     /// The settings sheet's content view, kept so it remembers its tab.
     settings_sheet: Option<Entity<SettingsSheet>>,
     /// When the mouse last moved over the window, for hiding the pointer in full screen
@@ -109,6 +108,12 @@ pub struct PlayerView {
     no_picture_gate: NoPictureGate,
     was_pointer_hidden: bool,
     smoke_test_deadline: Option<Instant>,
+    /// A drag of the stats overlay in progress.
+    overlay_drag: Option<stats_overlay::OverlayDrag>,
+    /// Keeps `settings.window_size` up to date as the window is resized.
+    _window_size_watch: Subscription,
+    /// Saves the settings (window size included) when the window closes or the app quits.
+    _save_on_close: Subscription,
     _hotplug: Option<HotplugWatcher>,
 }
 
@@ -153,6 +158,10 @@ impl PlayerView {
             let _ = hotplug_sender.unbounded_send(BackgroundEvent::DevicesChanged);
         });
 
+        let window_size_watch =
+            cx.observe_window_bounds(window, |view, window, _| view.remember_window_size(window));
+        let save_on_close = cx.on_release(|view, _| view.settings.save());
+
         let mut view = Self {
             show_stats: settings.show_stats,
             settings,
@@ -172,7 +181,9 @@ impl PlayerView {
             dropped_frames_baseline: 0,
             status: None,
             is_settings_open: false,
-            needs_sheet_sync: false,
+            overlay_drag: None,
+            _window_size_watch: window_size_watch,
+            _save_on_close: save_on_close,
             settings_sheet: None,
             last_mouse_move: Instant::now(),
             launched_at: Instant::now(),
@@ -760,12 +771,10 @@ impl PlayerView {
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if std::mem::take(&mut self.needs_sheet_sync) {
-            cx.defer_in(window, Self::sync_settings_sheet);
-        }
         self.update_reserved_height(window, cx);
         let report = self.signal_report();
-        let stats = self.show_stats.then(|| overlays::stats_panel(self.stats_lines()));
+        let stats = self.stats_overlay(window, cx);
+        let settings_sheet = self.settings_sheet_layer(window, cx);
         let message = self.centred_message(&report, cx);
         let toast = self.status.as_ref().map(|(text, _)| overlays::status_toast(text));
         let settings_button = self.settings_button(window, cx);
@@ -809,7 +818,8 @@ impl Render for PlayerView {
             .on_action(cx.listener(Self::audio_later))
             .on_action(cx.listener(Self::audio_earlier))
             .on_action(cx.listener(Self::next_audio_input))
-            .on_mouse_move(cx.listener(|this, _: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.continue_overlay_drag(event, window, cx);
                 // Only redraw when the pointer comes back from hiding.
                 let was_idle = this.last_mouse_move.elapsed() > CURSOR_HIDE_DELAY;
                 this.last_mouse_move = Instant::now();
@@ -817,6 +827,14 @@ impl Render for PlayerView {
                     cx.notify();
                 }
             }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    this.finish_overlay_drag();
+                    cx.notify();
+                }),
+            )
+            .relative()
             .size_full()
             .flex()
             .flex_col()
@@ -825,10 +843,22 @@ impl Render for PlayerView {
             .children(title_bar)
             .child(picture_area)
             .children(status_bar)
+            .children(settings_sheet)
     }
 }
 
 impl PlayerView {
+    /// Notes the window's size for the next launch. Uses the restore size, so a window in
+    /// full screen comes back at the size it had before.
+    fn remember_window_size(&mut self, window: &Window) {
+        let size = window.window_bounds().get_bounds().size;
+        let window_size =
+            WindowSize { width: f32::from(size.width), height: f32::from(size.height) };
+        if let Some(window_size) = window_size.sanitized() {
+            self.settings.window_size = Some(window_size);
+        }
+    }
+
     /// Tells the video view how much of the window the bars take, when that changed.
     fn update_reserved_height(&self, window: &Window, cx: &mut Context<Self>) {
         let reserved_height = self.reserved_height(window);

@@ -21,7 +21,6 @@
 // an upgrade that marks a method safe does not break the build.
 #![allow(unused_unsafe)]
 
-mod app_name;
 mod apple_strings;
 mod discovery;
 mod ffi;
@@ -33,13 +32,13 @@ mod pointer;
 mod sample_delegate;
 mod session;
 mod synthetic;
+mod system_info;
 mod usb_speed;
 
 use std::sync::{Arc, Mutex};
 
 use capture_core::{CadenceTracker, FrameMailbox, FrameSample};
 
-pub use app_name::set_process_name;
 pub use discovery::{find_video_device_modes, list_video_devices};
 pub use hotplug::HotplugWatcher;
 pub use permissions::{
@@ -51,6 +50,7 @@ pub use session::{CaptureRequest, RunningCapture, StartReport, start_capture};
 pub use synthetic::{
     FAKE_DEVICE_ID, fake_device, fake_device_modes, fake_devices, start_fake_capture,
 };
+pub use system_info::macos_version;
 pub use usb_speed::read_usb_speed;
 
 /// One captured frame, ready to draw.

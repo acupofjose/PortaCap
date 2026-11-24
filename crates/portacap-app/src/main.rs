@@ -6,9 +6,13 @@
 #[cfg(target_os = "macos")]
 mod actions;
 #[cfg(target_os = "macos")]
+mod build_info;
+#[cfg(target_os = "macos")]
 mod capture_control;
 #[cfg(target_os = "macos")]
 mod frame_bridge;
+#[cfg(target_os = "macos")]
+mod help_menu;
 #[cfg(target_os = "macos")]
 mod help_text;
 #[cfg(target_os = "macos")]
@@ -19,6 +23,8 @@ mod settings;
 #[cfg(target_os = "macos")]
 mod settings_sheet;
 #[cfg(target_os = "macos")]
+mod update_check;
+#[cfg(target_os = "macos")]
 mod video_view;
 
 #[cfg(target_os = "macos")]
@@ -27,8 +33,7 @@ fn main() {
     use gpui_kit::component::TitleBar;
 
     init_logging();
-    // Show "PortaCap", not the executable name "portacap", in the menu bar of unbundled runs.
-    capture_macos::set_process_name("PortaCap");
+    // The menu bar shows "PortaCap" for unbundled runs because build.rs embeds an Info.plist.
     let settings = settings::Settings::load();
     let fake_scenario = std::env::var("PORTACAP_FAKE")
         .ok()
@@ -39,12 +44,17 @@ fn main() {
         // Dark chrome around a video picture; the panel floats over the game.
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         actions::register(cx);
+        help_menu::register(cx);
         actions::register_menus(cx);
-        let bounds = Bounds::centered(None, size(px(1280.0), px(720.0)), cx);
+        let window_size = settings.window_size.unwrap_or(DEFAULT_WINDOW_SIZE);
+        let bounds =
+            Bounds::centered(None, size(px(window_size.width), px(window_size.height)), cx);
         // gpui-kit's title bar draws the title area itself; macOS keeps the window title
         // (hidden) for the Window menu and Mission Control.
+        let (min_width, min_height) = settings::MIN_WINDOW_SIZE;
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(min_width), px(min_height))),
             titlebar: Some(TitlebarOptions {
                 title: Some("PortaCap".into()),
                 ..TitleBar::title_bar_options()
@@ -62,6 +72,11 @@ fn main() {
         cx.activate(true);
     });
 }
+
+/// Window size on the very first launch; later launches reuse the last size.
+#[cfg(target_os = "macos")]
+const DEFAULT_WINDOW_SIZE: settings::WindowSize =
+    settings::WindowSize { width: 1280.0, height: 720.0 };
 
 #[cfg(not(target_os = "macos"))]
 fn main() {

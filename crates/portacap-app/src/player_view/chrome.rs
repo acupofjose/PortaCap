@@ -2,15 +2,19 @@
 //!
 //! Kept apart from `player_view.rs` so that file stays about capture and the picture. The
 //! title bar replaces macOS's own (the window uses a transparent title area), and is left out
-//! in full screen, where macOS hides the title area anyway.
+//! in full screen, where macOS hides the title area anyway. The settings sheet is drawn here
+//! too, over everything under the title bar.
 
 use capture_core::{NegotiationOutcome, SignalReport};
+use std::time::Duration;
+
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, IntoElement, SharedString, Window,
-    div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Entity, FontWeight, IntoElement, MouseButton,
+    MouseDownEvent, SharedString, Window, div, prelude::*, px,
 };
+use gpui_kit::base::motion::{Presence, Transition};
 use gpui_kit::component::{
-    ActiveTheme, IconName, Placement, Selectable, Sizable, TITLE_BAR_HEIGHT, TitleBar, WindowExt,
+    ActiveTheme, IconName, Selectable, Sizable, TITLE_BAR_HEIGHT, TitleBar,
     button::{Button, ButtonVariants},
     status_bar::StatusBar,
 };
@@ -22,6 +26,10 @@ use crate::settings_sheet::{SHEET_WIDTH, SettingsSheet};
 /// Height of the status bar under the picture, in logical pixels. Fixed so the picture can be
 /// placed exactly in the space left over (see `VideoView::reserved_height`).
 const STATUS_BAR_HEIGHT: f32 = 28.0;
+/// How long the settings sheet takes to slide in or out.
+const SHEET_SLIDE_DURATION: Duration = Duration::from_millis(200);
+/// How dark the backdrop behind the open settings sheet is (0 clear, 1 black).
+const BACKDROP_OPACITY: f32 = 0.35;
 
 impl PlayerView {
     /// Height the title bar and status bar take from the window right now.
@@ -31,14 +39,9 @@ impl PlayerView {
         title + status
     }
 
-    /// Opens or closes the settings sheet. The sheet itself is shown or removed after the
-    /// current frame (see [`Self::sync_settings_sheet`]), because gpui-kit draws it from the
-    /// window's root view, which must not be changed while it is drawing.
+    /// Opens or closes the settings sheet. It slides in or out over the next frames.
     pub(super) fn set_settings_open(&mut self, is_open: bool) {
-        if self.is_settings_open != is_open {
-            self.is_settings_open = is_open;
-            self.needs_sheet_sync = true;
-        }
+        self.is_settings_open = is_open;
     }
 
     /// Shows or hides the status bar and remembers the choice.
@@ -47,32 +50,93 @@ impl PlayerView {
         self.settings.save();
     }
 
-    /// Makes the sheet on screen match `is_settings_open`.
-    pub(super) fn sync_settings_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let is_shown = window.has_active_sheet(cx);
-        if self.is_settings_open == is_shown {
-            return;
+    /// The settings sheet: a panel sliding in from the left over the picture and status bar,
+    /// with a dimmed backdrop that closes it when clicked. `None` once it has slid out.
+    ///
+    /// Drawn by the player itself rather than gpui-kit's sheet layer, because the kit's sheet
+    /// only animates opening and vanishes at once on close. gpui-kit's `Presence` plays the
+    /// same eased slide both ways, and reverses smoothly if the sheet is toggled mid-slide.
+    pub(super) fn settings_sheet_layer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let slide = Presence::new("settings-sheet", self.is_settings_open)
+            .transition(Transition::new(SHEET_SLIDE_DURATION))
+            .sample(window, cx);
+        if !slide.should_render() {
+            return None;
         }
-        if !self.is_settings_open {
-            window.close_sheet(cx);
-            return;
-        }
+        let shown = slide.progress.clamp(0.0, 1.0);
         let content = self.settings_sheet_content(cx);
-        let player = cx.entity().downgrade();
-        window.open_sheet_at(Placement::Left, cx, move |sheet, _, _| {
-            let player = player.clone();
-            sheet
-                .title("Settings")
-                .size(px(SHEET_WIDTH))
-                .child(content.clone())
-                // Esc, the close button and a click beside the sheet close it without us.
-                .on_close(move |_: &ClickEvent, _, cx| {
-                    let _ = player.update(cx, |view, cx| {
-                        view.is_settings_open = false;
-                        cx.notify();
-                    });
-                })
-        });
+        let title_height = if window.is_fullscreen() { px(0.0) } else { TITLE_BAR_HEIGHT };
+        let theme = cx.theme();
+        let backdrop = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .bg(gpui::black().opacity(BACKDROP_OPACITY * shown))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::close_settings_on_click));
+        let panel = div()
+            .id("settings-panel")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(-SHEET_WIDTH * (1.0 - shown)))
+            .w(px(SHEET_WIDTH))
+            .flex()
+            .flex_col()
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .border_r_1()
+            .border_color(theme.border)
+            .shadow_xl()
+            .occlude()
+            .child(Self::settings_sheet_header(cx))
+            .child(div().flex_1().min_h_0().px_4().pb_4().child(content));
+        let layer = div()
+            .absolute()
+            .top(title_height)
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .child(backdrop)
+            .child(panel);
+        Some(layer.into_any_element())
+    }
+
+    /// "Settings" and a close button along the top of the sheet.
+    fn settings_sheet_header(cx: &mut Context<Self>) -> impl IntoElement {
+        let close_button = Button::new("settings-close")
+            .ghost()
+            .small()
+            .icon(IconName::Close)
+            .tooltip("Close (Esc)")
+            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
+                view.set_settings_open(false);
+                cx.notify();
+            }));
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .pl_4()
+            .pr_3()
+            .py_2()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child("Settings")
+            .child(close_button)
+    }
+
+    fn close_settings_on_click(
+        &mut self,
+        _: &MouseDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_settings_open(false);
+        cx.notify();
     }
 
     /// The sheet's content view, made on first use so it keeps its tab between openings.
