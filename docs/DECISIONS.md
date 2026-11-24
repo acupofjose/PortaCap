@@ -195,8 +195,10 @@ Found with the MS2130 stick on 2026-11-24 (`docs/STATUS.md`, device testing log)
   Display-tick pacing all the time added latency and dropped more frames to clock drift.
 - **No GPUI throttles.** GPUI slows an inactive window to about 30 fps by default
   (`inactive_frame_interval`), which halved the picture whenever another app had focus. It is
-  off; the low-power interval is 60 fps instead of 30. The window also holds an App Nap guard
-  (`prevent_app_nap`), because macOS naps a background app that only draws.
+  off; the low-power interval is 60 fps instead of 30. While the app is open it holds an
+  `NSProcessInfo` activity (`capture_macos::DisplayAwake`) that disables idle display sleep:
+  a player with a controller never touches the Mac. The same activity keeps App Nap away,
+  which otherwise naps a background app that only draws.
 - **Audio device list off the render path.** Core Audio enumeration took tens of milliseconds
   and ran on every render of the sheet, stalling video. The list is read on a background
   thread when the sheet opens and cached.

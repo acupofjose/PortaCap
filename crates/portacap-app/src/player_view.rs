@@ -123,9 +123,10 @@ pub struct PlayerView {
     /// Saves the settings (window size included) when the window closes or the app quits.
     _save_on_close: Subscription,
     _hotplug: Option<HotplugWatcher>,
-    /// Keeps macOS App Nap from slowing the app's timers and drawing while its window is
-    /// covered or in the background: the game keeps playing there.
-    _no_app_nap: gpui::ActivityGuard,
+    /// Keeps the display awake while the app is open (a player with a controller never
+    /// touches the Mac), and keeps App Nap from slowing the app's timers and drawing while its
+    /// window is covered or in the background: the game keeps playing there.
+    _display_awake: capture_macos::DisplayAwake,
 }
 
 impl PlayerView {
@@ -208,9 +209,9 @@ impl PlayerView {
             was_pointer_hidden: false,
             smoke_test_deadline,
             _hotplug: Some(hotplug),
-            _no_app_nap: cx
-                .background_executor()
-                .prevent_app_nap("Showing live video from a capture device"),
+            _display_awake: capture_macos::DisplayAwake::begin(
+                "Showing live video from a capture device",
+            ),
         };
         view.check_permissions(cx);
         view

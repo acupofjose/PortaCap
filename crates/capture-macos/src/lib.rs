@@ -23,6 +23,7 @@
 
 mod apple_strings;
 mod discovery;
+mod display_awake;
 mod ffi;
 mod format_query;
 mod hotplug;
@@ -40,6 +41,7 @@ use std::sync::{Arc, Mutex};
 use capture_core::{CadenceTracker, FrameMailbox, FrameSample};
 
 pub use discovery::{find_video_device_modes, list_video_devices};
+pub use display_awake::DisplayAwake;
 pub use hotplug::HotplugWatcher;
 pub use permissions::{
     AccessState, camera_access, microphone_access, request_camera_and_microphone,
