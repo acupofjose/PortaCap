@@ -48,6 +48,7 @@ apps read capture devices. To see the prompt again:
 | `crates/fake-capture` | test card, frame timing, test tone |
 | `crates/signal-probe` | vendor HDMI info (allow-list; reader not implemented yet) |
 | `crates/capture-macos` | AVFoundation capture (the only `unsafe` capture code) |
+| `crates/capture-windows` | Media Foundation capture for Windows (D-018; not yet run on Windows) |
 | `crates/audio-passthrough` | CoreAudio streams via cpal |
 | `crates/portacap-app` | the GPUI app |
 | `docs/` | spec, decisions, status, latency log |
@@ -62,10 +63,22 @@ cargo test --workspace                                   # on a Mac
 cargo test                                               # anywhere: portable crates only
 ```
 
+The Windows build (D-018) can be checked from a Mac. It needs the Windows
+target and `llvm-rc` (from Homebrew's `llvm`) for GPUI's resource file:
+
+```sh
+rustup target add x86_64-pc-windows-msvc
+PATH=/opt/homebrew/opt/llvm/bin:$PATH \
+  cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets -- -D warnings
+```
+
+On a Windows PC: `$env:PORTACAP_FAKE="normal"; cargo run -p portacap-app --release`.
+
 Code conventions (for people and AI coding agents) are in [`CLAUDE.md`](../CLAUDE.md).
 
-After changing dependencies (anything that changes `Cargo.lock`), regenerate the list of open
-source libraries shown under Help › Open Source Licenses; CI fails while it is out of date:
+After changing dependencies (anything that changes `Cargo.lock`), regenerate the lists of
+open source libraries shown under Help › Open Source Licenses (one per system, since each
+binary holds different libraries); CI fails while they are out of date:
 
 ```sh
 python3 scripts/third_party_licenses.py
@@ -74,7 +87,8 @@ python3 scripts/third_party_licenses.py
 ## Continuous integration
 
 On GitHub, `.github/workflows/ci.yml` runs format, clippy and tests on Linux and on a
-GitHub-hosted Apple Silicon Mac, and bundles an ad-hoc signed app. It uses no secrets.
+GitHub-hosted Apple Silicon Mac, and bundles an ad-hoc signed app. A third job builds and
+tests on Windows and uploads `portacap.exe` (D-018; see `docs/WINDOWS_TESTS.md`). It uses no secrets.
 
 Release builds run on Gitea Actions instead.
 

@@ -32,14 +32,29 @@ pub fn under_delivery_warning(arrival_fps: f64, mode_fps: f64) -> String {
 pub const CAMERA_PERMISSION_TITLE: &str = "PortaCap needs camera access";
 
 /// Why, in plain words.
+#[cfg(target_os = "macos")]
 pub const CAMERA_PERMISSION_BODY: &str = "macOS treats capture cards as cameras and their audio as a \
      microphone. Allow PortaCap under System Settings > Privacy & Security > Camera and Microphone, \
      then reopen PortaCap.";
+/// Why, in plain words.
+#[cfg(not(target_os = "macos"))]
+pub const CAMERA_PERMISSION_BODY: &str = "Windows treats capture cards as cameras and their audio \
+     as a microphone. Turn on \"Let desktop apps access your camera\" and \"…your microphone\" \
+     under Settings > Privacy & security, then reopen PortaCap.";
 
-/// Deep link to the Camera privacy pane.
+/// Deep link to the Camera privacy settings.
+#[cfg(target_os = "macos")]
 pub const CAMERA_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera";
+/// Deep link to the Camera privacy settings.
+#[cfg(not(target_os = "macos"))]
+pub const CAMERA_SETTINGS_URL: &str = "ms-settings:privacy-webcam";
 
 /// Shown when nothing is plugged in.
+#[cfg(target_os = "macos")]
 pub const NO_DEVICE_TEXT: &str =
     "Plug in a USB HDMI capture device. It appears here as soon as macOS sees it.";
+/// Shown when nothing is plugged in.
+#[cfg(not(target_os = "macos"))]
+pub const NO_DEVICE_TEXT: &str =
+    "Plug in a USB HDMI capture device. It appears here as soon as Windows sees it.";

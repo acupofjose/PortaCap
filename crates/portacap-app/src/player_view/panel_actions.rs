@@ -212,7 +212,7 @@ impl PlayerView {
 mod tests {
     use std::path::PathBuf;
 
-    use capture_macos::FAKE_DEVICE_ID;
+    use crate::platform::FAKE_DEVICE_ID;
     use display_geometry::{AspectOverride, ScalingMode};
     use fake_capture::Scenario;
     use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, Window, WindowHandle};

@@ -1,6 +1,7 @@
 # GitHub Actions: checks the portable crates on Linux, and builds and tests the whole
-# workspace on a GitHub-hosted Apple Silicon Mac. Nothing here signs, notarizes or
-# publishes, and no secrets are used, so it is safe to run on pull requests from forks.
+# workspace on a GitHub-hosted Apple Silicon Mac and on Windows (D-018).
+# Nothing here signs, notarizes or publishes, and no secrets are used, so it is safe to run
+# on pull requests from forks.
 # Release builds (Developer ID signing, notarization) live in .gitea/workflows/build.yml.
 
 name: ci
@@ -64,3 +65,30 @@ jobs:
         run: |
           cargo build --release -p portacap-app
           packaging/macos/bundle.sh target/release/portacap dist
+
+  # The Windows port (D-018): Media Foundation capture, video drawn as images. It has not
+  # been tried on real Windows hardware yet (docs/WINDOWS_TESTS.md), so the binary is for
+  # testing, not users.
+  windows-app:
+    name: App (Windows, untested port)
+    runs-on: windows-latest
+    needs: portable-crates
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Lint (whole workspace)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test (whole workspace)
+        run: cargo test --workspace
+      - name: Build
+        run: cargo build --release -p portacap-app
+      - name: Upload app
+        uses: actions/upload-artifact@v4
+        with:
+          name: PortaCap-windows-x64-untested
+          path: target/release/portacap.exe

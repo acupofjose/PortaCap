@@ -4,12 +4,14 @@
 The app shows this list under Help > Open Source Licenses. Run it again whenever
 Cargo.lock changes; CI fails if the checked-in list is out of date.
 
-Only libraries compiled into the macOS app binary are listed: normal dependencies of
-`portacap-app`, followed through the lock file, for Apple Silicon. Build-time-only
+One list per system the app is built for, because each binary contains different
+libraries (AVFoundation bindings on macOS, the `windows` crates on Windows). Only
+libraries compiled into the app binary are listed: normal dependencies of
+`portacap-app`, followed through the lock file for that system's target. Build-time-only
 tools (build scripts, procedural macros) and test-only crates are left out.
 
 Usage: scripts/third_party_licenses.py [--check]
-Output: crates/portacap-app/resources/third_party_licenses.tsv
+Output: crates/portacap-app/resources/third_party_licenses-<system>.tsv
         (name, version, license expression, repository URL; tab separated)
 """
 
@@ -19,15 +21,19 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OUTPUT = ROOT / "crates/portacap-app/resources/third_party_licenses.tsv"
+RESOURCES = ROOT / "crates/portacap-app/resources"
 APP_PACKAGE = "portacap-app"
-TARGET = "aarch64-apple-darwin"
+# System name (used in the file name) and the Rust target its release is built for.
+TARGETS = {
+    "macos": "aarch64-apple-darwin",
+    "windows": "x86_64-pc-windows-msvc",
+}
 
 
-def load_metadata():
+def load_metadata(target):
     command = [
         "cargo", "metadata", "--format-version", "1", "--locked",
-        "--filter-platform", TARGET,
+        "--filter-platform", target,
     ]
     output = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True)
     return json.loads(output.stdout)
@@ -70,16 +76,20 @@ def render(metadata):
 
 
 def main():
-    text = render(load_metadata())
-    if "--check" in sys.argv:
-        current = OUTPUT.read_text() if OUTPUT.exists() else ""
-        if current != text:
-            print(f"{OUTPUT.relative_to(ROOT)} is out of date; run scripts/third_party_licenses.py")
-            return 1
-        return 0
-    OUTPUT.write_text(text)
-    print(f"wrote {len(text.splitlines())} libraries to {OUTPUT.relative_to(ROOT)}")
-    return 0
+    is_check = "--check" in sys.argv
+    is_out_of_date = False
+    for system, target in TARGETS.items():
+        output = RESOURCES / f"third_party_licenses-{system}.tsv"
+        text = render(load_metadata(target))
+        if is_check:
+            current = output.read_text() if output.exists() else ""
+            if current != text:
+                print(f"{output.relative_to(ROOT)} is out of date; run scripts/third_party_licenses.py")
+                is_out_of_date = True
+            continue
+        output.write_text(text)
+        print(f"wrote {len(text.splitlines())} libraries to {output.relative_to(ROOT)}")
+    return 1 if is_out_of_date else 0
 
 
 if __name__ == "__main__":

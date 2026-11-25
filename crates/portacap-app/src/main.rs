@@ -1,33 +1,35 @@
-//! PortaCap: shows a game console on your Mac through a USB HDMI capture device.
+//! PortaCap: shows a game console on your computer through a USB HDMI capture device.
 //!
 //! This file only starts things: logging, settings, key bindings and the
 //! window. The real work lives in `player_view.rs`.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod actions;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod build_info;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod capture_control;
 #[cfg(target_os = "macos")]
 mod frame_bridge;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod help_menu;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod help_text;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod overlays;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod platform;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod player_view;
 mod settings;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod settings_sheet;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod update_check;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod video_view;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn main() {
     use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
     use gpui_kit::component::TitleBar;
@@ -79,17 +81,16 @@ fn main() {
 }
 
 /// Window size on the very first launch; later launches reuse the last size.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 const DEFAULT_WINDOW_SIZE: settings::WindowSize =
     settings::WindowSize { width: 1280.0, height: 720.0 };
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn main() {
-    // The pure crates build and test everywhere; the app itself needs
-    // AVFoundation and GPUI's Metal renderer.
+    // The pure crates build and test everywhere; the app itself runs on macOS and Windows.
     init_logging();
     let _ = settings::Settings::default();
-    eprintln!("PortaCap runs on macOS only.");
+    eprintln!("PortaCap runs on macOS and Windows only.");
     std::process::exit(1);
 }
 

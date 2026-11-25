@@ -218,3 +218,83 @@ Found with the MS2130 stick on 2026-11-24 (`docs/STATUS.md`, device testing log)
   replaced frame differs from both the picture on screen and the one replacing it. The
   hardware checker judges lost pictures and leaves out the seconds around a full-screen switch,
   where macOS holds the window's drawing during its animation.
+
+## D-018 — Windows port, step one: the app on Windows with the fake device
+
+Asked for on 2026-11-24. macOS stays the main target; Windows comes in steps, each usable on
+its own:
+
+1. **Build and run with the fake device.** Video is drawn as images.
+2. **Real capture through Media Foundation** in `capture-windows` (built 2026-11-24, see
+   below; not yet run on Windows or tested with the MS2130).
+3. A zero-copy NV12 video surface in GPUI's DirectX renderer, like the Metal one (D-012).
+4. Packaging, Windows-style menus and display-awake / hot-plug / pointer services.
+
+How step one is built:
+
+- **One seam.** `portacap-app/src/platform.rs` re-exports `capture-macos` on macOS and the new
+  `capture-windows` on Windows. Both offer the same names (`start_capture`,
+  `start_fake_capture`, `HotplugWatcher`, `DisplayAwake`, `CapturedFrame`, …), so the app's
+  code is shared. The only `cfg` split in the views is how a frame is drawn (`video_view.rs`).
+- **Shared pieces moved to the portable crates**, so both backends use one copy with tests:
+  `CapturedFrame<Buffer>` and `CaptureSinks<Buffer>`, `CaptureRequest`, `StartReport`,
+  `AccessState` and the fake device list (`capture-core`); the fake device's timing loop
+  (`fake_capture::run_frame_loop`).
+- **Video as images on Windows.** GPUI's `surface()` exists only on macOS. On Windows each
+  new frame is converted from NV12 to BGRA on the CPU (`capture_core::Nv12Image::write_bgra`,
+  BT.601 full range like GPUI's Metal shader) and drawn with `img()`. The previous image is
+  removed from GPUI's texture atlas, which otherwise grows with every frame. This breaks the
+  "no CPU copies of pixel data" rule on Windows only: about 8 MB per 1080p frame, fine for
+  60 fps, doubtful for 120. Step 3 replaces it. Integer scaling is not pixel-sharp there yet.
+- **Permissions.** Desktop apps get no camera prompt on Windows, so access reads as granted;
+  when the privacy setting blocks desktop apps, opening the device fails with "access
+  denied", which becomes the usual permission error with Windows' wording.
+- **Shortcuts.** Quit and settings are ⌘Q and ⌘, on macOS, Ctrl+Q and Ctrl+, on Windows;
+  full screen is ⌃⌘F on macOS and F11 on Windows. GPUI's `secondary-` modifier would cover
+  both, but `KeyBinding::new` panics on it (it parses only in keymap files), so the keys are
+  chosen per system.
+- **`unsafe` stays in `capture-windows`**, in the modules built only on Windows, each block
+  with a `// SAFETY:` note. On other systems the crate builds with stand-ins, so its portable
+  parts are tested on any machine.
+- **Checks.** Cross-checked from a Mac with `cargo clippy --target x86_64-pc-windows-msvc`
+  (gpui-pre's default `windows-manifest` feature needs `llvm-rc` on the Mac, from Homebrew's
+  `llvm`). GitHub Actions builds and tests on `windows-latest`; this Gitea has no Windows
+  runner.
+
+Step two, real capture (2026-11-24):
+
+- **Media Foundation's source reader.** `MFEnumDeviceSources` lists video capture devices;
+  the device path is the unique id, and USB ids come from it (`UsbIds::from_device_path`).
+  The model id is the name plus USB ids, so a device moved to another port is still
+  recognised. Opening a device selects one of its *native media types* (choosing MJPEG or raw,
+  size and rate on the device) and then asks the reader for NV12 full range; with
+  `MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING` the reader decodes MJPEG and converts
+  YUY2 itself. Each capture owns one thread that reads frames synchronously and copies them
+  into an `Nv12Image` (`copy_from_strided` drops pitch padding and the extra rows decoders
+  add, 1080 → 1088). Stopping shuts the media source down, so a read waiting on a silent
+  device returns at once.
+- **Pure parts are portable and tested.** Media Foundation lists one native type per rate;
+  `video_modes_from_native_types` groups them into the app's modes, `native_type_for_choice`
+  finds the native type again, and `FourCc::from_media_foundation_subtype` maps subtypes
+  (NV12, YUY2, UYVY, MJPG, RGB32) to the codes negotiation already knows.
+- **Hot-plug** uses `CM_Register_Notification` for the camera interface class
+  (`KSCATEGORY_VIDEO_CAMERA`); the callback only tells the app to list devices again.
+- **Display awake** uses `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED |
+  ES_SYSTEM_REQUIRED)` on the UI thread while the app is open, cleared on drop.
+- **Which device starts.** With nothing remembered, a MacroSilicon chip (most capture sticks)
+  wins over other USB devices, then any USB device, then the first. This matters on Windows,
+  where a laptop's own webcam is a USB device too; it holds on macOS as well.
+- **Not done yet on Windows:** USB link speed (the app guesses from the mode list), pointer
+  hiding beyond GPUI's own cursor style, and frames still take two CPU copies (out of the
+  Media Foundation buffer, then NV12 → BGRA).
+
+Step three, zero-copy drawing, is postponed: it is much bigger than the Metal patch (D-012).
+In gpui-pre 0.3.14 the video surface exists only for macOS in GPUI's core crate
+(`SurfaceSource`, `PaintSurface` and `Window::paint_surface` carry a `CVPixelBuffer`), and
+the DirectX renderer's `draw_surfaces` is an empty stub. Doing it means vendoring and patching
+two crates, `gpui-pre` itself (a frame type for Windows, the element and paint call) and
+`gpui-pre-windows` (an NV12 shader and pipeline in `shaders.hlsl` and `directx_renderer.rs`),
+plus giving Media Foundation GPUI's Direct3D 11 device (`MF_SOURCE_READER_D3D_MANAGER`) so
+frames stay on the GPU. None of it can be run or checked from a Mac. The image path stays
+until there is a Windows machine to develop it on.
+

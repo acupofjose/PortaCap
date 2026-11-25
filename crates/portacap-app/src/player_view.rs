@@ -4,13 +4,14 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use crate::platform;
+use crate::platform::{AccessState, CaptureSinks, CapturedFrame, HotplugWatcher};
 use audio_passthrough::PassthroughControl;
 use capture_core::{
     CadenceSnapshot, CadenceTracker, CaptureDevice, FrameMailbox, ModeChoice, NegotiationOutcome,
     NoPictureGate, SignalPresence, SignalReport, delivery_shortfall, device_to_start,
     monotonic_micros,
 };
-use capture_macos::{AccessState, CaptureSinks, CapturedFrame, HotplugWatcher};
 use display_geometry::{AspectOverride, ScalingMode};
 use fake_capture::Scenario;
 use futures::StreamExt;
@@ -126,7 +127,7 @@ pub struct PlayerView {
     /// Keeps the display awake while the app is open (a player with a controller never
     /// touches the Mac), and keeps App Nap from slowing the app's timers and drawing while its
     /// window is covered or in the background: the game keeps playing there.
-    _display_awake: capture_macos::DisplayAwake,
+    _display_awake: platform::DisplayAwake,
 }
 
 impl PlayerView {
@@ -209,7 +210,7 @@ impl PlayerView {
             was_pointer_hidden: false,
             smoke_test_deadline,
             _hotplug: Some(hotplug),
-            _display_awake: capture_macos::DisplayAwake::begin(
+            _display_awake: platform::DisplayAwake::begin(
                 "Showing live video from a capture device",
             ),
         };
@@ -226,13 +227,13 @@ impl PlayerView {
             self.refresh_devices(cx);
             return;
         }
-        self.camera_access = capture_macos::camera_access();
+        self.camera_access = platform::camera_access();
         tracing::info!(event = "permissions", camera = ?self.camera_access, "hwtest");
         match self.camera_access {
             AccessState::Granted => self.refresh_devices(cx),
             AccessState::NotDetermined => {
                 let events = self.background_events.clone();
-                capture_macos::request_camera_and_microphone(move |_, _| {
+                platform::request_camera_and_microphone(move |_, _| {
                     let _ = events.unbounded_send(BackgroundEvent::PermissionsAnswered);
                 });
             }
@@ -829,7 +830,7 @@ impl Render for PlayerView {
             && !self.is_settings_open
             && self.last_mouse_move.elapsed() > CURSOR_HIDE_DELAY;
         if self.log_pointer_change(is_cursor_hidden) && is_cursor_hidden {
-            capture_macos::hide_pointer_until_mouse_moves();
+            platform::hide_pointer_until_mouse_moves();
         }
 
         // Overlays sit on the picture area only, never on the title bar or status bar.

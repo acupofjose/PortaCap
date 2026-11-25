@@ -22,8 +22,9 @@ Changes made while implementing are recorded in `DECISIONS.md`; progress in `STA
 ## 2. Non-goals
 
 Recording or streaming; getting around HDCP (we detect black frames and explain); HDR capture
-(not available on macOS for these devices); Windows/Linux; writing EDID or firmware; App Store
-distribution.
+(not available on macOS for these devices); Linux; writing EDID or firmware; App Store
+distribution. Windows was a non-goal until 2026-11-24; a port has started (D-018) and macOS
+stays the main target.
 
 ## 3. Targets
 

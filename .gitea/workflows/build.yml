@@ -1,6 +1,10 @@
 # Gitea Actions: checks the portable crates on Linux, then builds, tests and
 # bundles the app on a self-hosted Apple Silicon Mac runner.
 #
+# The Windows build (D-018) runs only on GitHub Actions (.github/workflows/ci.yml): this
+# Gitea has no Windows runner. To add one, register act_runner on a Windows machine with a
+# label such as `windows-x64:host` and copy the `windows-app` job from ci.yml.
+#
 # Runner setup (once): install act_runner on an Apple Silicon Mac in host
 # mode and register it with the label `macos-arm64`, e.g.
 #   act_runner register --labels "macos-arm64:host"

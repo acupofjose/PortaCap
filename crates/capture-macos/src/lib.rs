@@ -36,58 +36,22 @@ mod synthetic;
 mod system_info;
 mod usb_speed;
 
-use std::sync::{Arc, Mutex};
-
-use capture_core::{CadenceTracker, FrameMailbox, FrameSample};
-
+pub use capture_core::{AccessState, CaptureRequest, StartReport, WakeUi};
+pub use capture_core::{FAKE_DEVICE_ID, fake_device, fake_device_modes, fake_devices};
 pub use discovery::{find_video_device_modes, list_video_devices};
 pub use display_awake::DisplayAwake;
 pub use hotplug::HotplugWatcher;
-pub use permissions::{
-    AccessState, camera_access, microphone_access, request_camera_and_microphone,
-};
+pub use permissions::{camera_access, microphone_access, request_camera_and_microphone};
 pub use pixel_buffer::PixelBuffer;
 pub use pointer::hide_pointer_until_mouse_moves;
-pub use session::{CaptureRequest, RunningCapture, StartReport, start_capture};
-pub use synthetic::{
-    FAKE_DEVICE_ID, fake_device, fake_device_modes, fake_devices, start_fake_capture,
-};
+pub use session::{RunningCapture, start_capture};
+pub use synthetic::start_fake_capture;
 pub use system_info::macos_version;
 pub use usb_speed::read_usb_speed;
 
-/// One captured frame, ready to draw.
-#[derive(Debug, Clone)]
-pub struct CapturedFrame {
-    /// The GPU-ready image. Cloning only bumps a reference count.
-    pub buffer: PixelBuffer,
-    /// Timing and brightness facts recorded when it arrived.
-    pub sample: FrameSample,
-}
-
-/// Wakes the UI. Called from the capture queue when the mailbox goes from
-/// empty to full, so at most once per drawn frame.
-pub type WakeUi = Arc<dyn Fn() + Send + Sync>;
+/// One captured frame, ready to draw: a GPU-ready `CVPixelBuffer` (cloning only bumps a
+/// reference count) and the facts recorded when it arrived.
+pub type CapturedFrame = capture_core::CapturedFrame<PixelBuffer>;
 
 /// Where a capture source delivers its output.
-#[derive(Clone)]
-pub struct CaptureSinks {
-    /// Newest frame for the UI.
-    pub frames: FrameMailbox<CapturedFrame>,
-    /// Timing of *every* frame, including ones the UI never drew.
-    pub cadence: Arc<Mutex<CadenceTracker>>,
-    /// Called when a new frame is waiting.
-    pub wake_ui: WakeUi,
-}
-
-impl CaptureSinks {
-    /// Records `frame` and wakes the UI if it was idle.
-    pub(crate) fn deliver(&self, frame: CapturedFrame) {
-        if let Ok(mut cadence) = self.cadence.lock() {
-            cadence.record_frame(frame.sample);
-        }
-        let picture = frame.sample.fingerprint;
-        if self.frames.put(frame, picture) {
-            (self.wake_ui)();
-        }
-    }
-}
+pub type CaptureSinks = capture_core::CaptureSinks<PixelBuffer>;

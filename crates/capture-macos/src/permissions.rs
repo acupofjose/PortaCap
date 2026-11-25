@@ -11,20 +11,9 @@ use objc2::runtime::Bool;
 use objc2_av_foundation::{AVAuthorizationStatus, AVCaptureDevice};
 use objc2_foundation::NSString;
 
-use crate::apple_strings;
+use capture_core::AccessState;
 
-/// Where the user stands on a permission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccessState {
-    /// Allowed.
-    Granted,
-    /// Never asked. Asking shows the system prompt.
-    NotDetermined,
-    /// The user said no. Only System Settings can change it.
-    Denied,
-    /// Blocked by a device-management profile.
-    Restricted,
-}
+use crate::apple_strings;
 
 /// Camera permission state.
 pub fn camera_access() -> AccessState {

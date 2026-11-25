@@ -24,6 +24,16 @@ impl UsbIds {
         Some(Self { vendor_id, product_id })
     }
 
+    /// Reads ids from a Windows device path (Media Foundation's symbolic link), such as
+    /// `\\?\usb#vid_345f&pid_2133&mi_00#7&1a2b3c&0&0000#{e5323777-…}\global`. The numbers
+    /// are hexadecimal; case does not matter. Returns `None` for non-USB devices.
+    pub fn from_device_path(path: &str) -> Option<Self> {
+        let lower = path.to_ascii_lowercase();
+        let vendor_id = hex_after(&lower, "vid_")?;
+        let product_id = hex_after(&lower, "pid_")?;
+        Some(Self { vendor_id, product_id })
+    }
+
     /// True for MacroSilicon chips.
     pub fn is_macrosilicon(self) -> bool {
         self.vendor_id == Self::MACROSILICON_VENDOR_ID
@@ -42,6 +52,13 @@ fn number_after(text: &str, marker: &str) -> Option<u16> {
     let start = text.find(marker)? + marker.len();
     let digits: String = text[start..].chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok()
+}
+
+/// The four hexadecimal digits right after `marker` in `text`. `None` if absent.
+fn hex_after(text: &str, marker: &str) -> Option<u16> {
+    let start = text.find(marker)? + marker.len();
+    let digits = text.get(start..start + 4)?;
+    u16::from_str_radix(digits, 16).ok()
 }
 
 /// One connected video capture device.
@@ -89,7 +106,11 @@ pub fn device_to_start<'a>(
         preferred_model_id.and_then(|model| devices.iter().find(|device| device.model_id == model))
     });
     match active_id {
+        // A known capture chip first: on Windows the laptop's own webcam is a USB device too.
         None => preferred
+            .or_else(|| {
+                devices.iter().find(|device| device.usb_ids.is_some_and(UsbIds::is_macrosilicon))
+            })
             .or_else(|| devices.iter().find(|device| device.usb_ids.is_some()))
             .or_else(|| devices.first()),
         Some(active) => preferred.filter(|device| device.unique_id != active),
@@ -134,6 +155,18 @@ mod tests {
     }
 
     #[test]
+    fn prefers_a_known_capture_chip_over_a_usb_webcam() {
+        let mut webcam = device("webcam", "Integrated Camera");
+        webcam.usb_ids = Some(UsbIds { vendor_id: 0x04f2, product_id: 0xb6dd });
+        let mut stick = device("stick", "USB3 Video");
+        stick.usb_ids =
+            Some(UsbIds { vendor_id: UsbIds::MACROSILICON_VENDOR_ID, product_id: 0x2130 });
+        let devices = [webcam, stick];
+        let chosen = device_to_start(&devices, None, None, None);
+        assert_eq!(chosen.map(|d| d.unique_id.as_str()), Some("stick"));
+    }
+
+    #[test]
     fn takes_the_picture_back_when_the_preferred_device_returns() {
         let devices = [device("obs", "obs-model"), device("stick", "stick-model")];
         let chosen = device_to_start(&devices, Some("stick"), Some("stick-model"), Some("obs"));
@@ -171,6 +204,14 @@ mod tests {
         assert_eq!(ids.product_id, 0x2109);
         assert!(ids.is_macrosilicon());
         assert_eq!(ids.to_string(), "534d:2109");
+    }
+
+    #[test]
+    fn parses_windows_device_paths() {
+        let path = r"\\?\USB#VID_345F&PID_2133&MI_00#7&1a2b3c&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
+        let ids = UsbIds::from_device_path(path).expect("ids present");
+        assert_eq!((ids.vendor_id, ids.product_id), (0x345f, 0x2133));
+        assert_eq!(UsbIds::from_device_path(r"\\?\display#int3480#4&1835d135&0&uid13424"), None);
     }
 
     #[test]

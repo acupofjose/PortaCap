@@ -2,13 +2,14 @@
 //! (hardware setup takes 100–500 ms), so the player view only calls them
 //! from GPUI's background executor.
 
+use crate::platform;
+use crate::platform::{CaptureRequest, CaptureSinks, RunningCapture, StartReport};
 use audio_core::{AudioQuirk, find_matching_audio_device};
 use audio_passthrough::{AudioPassthrough, AudioSource, PassthroughControl};
 use capture_core::{
     CaptureDevice, ModeChoice, NegotiationPreferences, UsbLocation, UsbSpeed, VideoMode,
     choose_mode, looks_like_usb2_link,
 };
-use capture_macos::{CaptureRequest, CaptureSinks, RunningCapture, StartReport};
 use fake_capture::Scenario;
 
 /// A device that is capturing, with everything we learned while starting it.
@@ -66,9 +67,9 @@ pub struct StartPlan {
 /// Lists devices: the fake ones when `PORTACAP_FAKE` is set, else real ones.
 pub fn list_devices(fake_scenario: Option<Scenario>) -> Vec<CaptureDevice> {
     if fake_scenario.is_some() {
-        return capture_macos::fake_devices();
+        return platform::fake_devices();
     }
-    capture_macos::list_video_devices()
+    platform::list_video_devices()
 }
 
 /// Starts video, then audio. Audio problems do not stop video.
@@ -77,8 +78,8 @@ pub fn list_devices(fake_scenario: Option<Scenario>) -> Vec<CaptureDevice> {
 /// Returns a user-facing message if video cannot start.
 pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
     let modes = match plan.fake_scenario {
-        Some(_) => capture_macos::fake_device_modes(),
-        None => capture_macos::find_video_device_modes(&plan.device.unique_id)
+        Some(_) => platform::fake_device_modes(),
+        None => platform::find_video_device_modes(&plan.device.unique_id)
             .ok_or_else(|| format!("{} is no longer connected", plan.device.name))?,
     };
     let choice = plan
@@ -87,8 +88,8 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
         .ok_or_else(|| format!("{} offers no usable video mode", plan.device.name))?;
 
     let (capture, report) = match plan.fake_scenario {
-        Some(scenario) => capture_macos::start_fake_capture(scenario, &choice, plan.sinks),
-        None => capture_macos::start_capture(
+        Some(scenario) => platform::start_fake_capture(scenario, &choice, plan.sinks),
+        None => platform::start_capture(
             CaptureRequest {
                 device_unique_id: plan.device.unique_id.clone(),
                 choice: choice.clone(),
@@ -121,7 +122,7 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
 /// Reads the USB link speed of `device`, if it is a USB camera the registry knows.
 fn read_usb_speed(device: &CaptureDevice) -> Option<UsbSpeed> {
     let location = UsbLocation::from_unique_id(&device.unique_id)?;
-    let speed = capture_macos::read_usb_speed(location);
+    let speed = platform::read_usb_speed(location);
     tracing::info!(device = %device.name, ?speed, "USB link speed");
     speed
 }

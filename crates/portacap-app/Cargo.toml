@@ -23,16 +23,23 @@ anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-capture-macos.workspace = true
+# The app runs on macOS and (fake device only, for now) Windows; see D-018.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 audio-passthrough.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
-objc2-core-video.workspace = true
-objc2-core-foundation.workspace = true
 futures.workspace = true
 
-[target.'cfg(target_os = "macos")'.dev-dependencies]
+[target.'cfg(target_os = "macos")'.dependencies]
+capture-macos.workspace = true
+objc2-core-video.workspace = true
+objc2-core-foundation.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+capture-windows.workspace = true
+image.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 
 [lints]

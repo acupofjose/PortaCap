@@ -6,6 +6,14 @@
 
 use std::fmt;
 
+/// Where the user turns camera access on, for the permission error.
+#[cfg(not(target_os = "windows"))]
+const PERMISSION_HINT: &str = "enable PortaCap in System Settings > Privacy & Security > Camera";
+/// Where the user turns camera access on, for the permission error.
+#[cfg(target_os = "windows")]
+const PERMISSION_HINT: &str =
+    "turn on \"Let desktop apps access your camera\" in Settings > Privacy & security > Camera";
+
 /// Something went wrong while finding, configuring or running a capture device.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CaptureError {
@@ -46,11 +54,9 @@ pub enum CaptureError {
 impl fmt::Display for CaptureError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::PermissionDenied => write!(
-                formatter,
-                "camera access is not allowed; enable PortaCap in System Settings > \
-                 Privacy & Security > Camera"
-            ),
+            Self::PermissionDenied => {
+                write!(formatter, "camera access is not allowed; {PERMISSION_HINT}")
+            }
             Self::DeviceNotFound { unique_id } => {
                 write!(formatter, "capture device {unique_id} is not connected")
             }

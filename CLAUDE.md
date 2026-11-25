@@ -4,7 +4,8 @@
 
 - Spec: `docs/SPEC.md`. Decisions and their reasons: `docs/DECISIONS.md`. What works and
   what is unverified: `docs/STATUS.md`. Read STATUS before starting work.
-- Rust stable (1.92+), edition 2024. macOS 15+ on Apple Silicon. UI = GPUI (`gpui-pre`) plus
+- Rust stable (1.92+), edition 2024. macOS 15+ on Apple Silicon. A Windows port has started
+  (D-018): fake device only, video drawn as images. UI = GPUI (`gpui-pre`) plus
   the gpui-kit component library, versions pinned together in the root `Cargo.toml` (D-014).
   Do not bump them without a dedicated PR and a re-run of the M0 checks in `docs/STATUS.md`.
   GPUI's Apple renderer is vendored in `vendor/gpui-pre-apple` with one shader patch (D-012);
@@ -25,7 +26,8 @@
 | `audio-core` | MS2109 fix, drift control, resampler, gain, device matching | internal only |
 | `fake-capture` | test pattern, frame timing, test tone | none |
 | `signal-probe` | vendor HDMI info (allow-list; reader not implemented) | internal only |
-| `capture-macos` | AVFoundation via objc2; all capture `unsafe` lives here | objc2 family |
+| `capture-macos` | AVFoundation via objc2; all macOS capture `unsafe` lives here | objc2 family |
+| `capture-windows` | Media Foundation via the `windows` crate, same names as `capture-macos`; all its `unsafe` is in Windows-only modules | `windows` |
 | `audio-passthrough` | cpal streams on their own thread | cpal, rtrb |
 | `portacap-app` | GPUI window, views, settings, shortcuts | gpui, gpui-kit |
 
@@ -40,15 +42,17 @@ pure goes there, with tests.
 - Small functions: aim for under 40 lines, one job each. At most about three levels of
   nesting; use early returns and `let ... else`.
 - Modules: one concept per file; no `mod.rs`. Platform code only in `capture-macos`,
-  `audio-passthrough` and the app's `frame_bridge.rs`.
+  `capture-windows`, `audio-passthrough`, the app's `frame_bridge.rs` and `platform.rs`, and
+  the frame-drawing functions in `video_view.rs`.
 - Docs: `///` on every public item saying what, why, and errors. A `//!` header on every module
   explaining its role.
 - Comments explain WHY (hardware quirks, Apple API traps), not WHAT. Link the source.
 - Errors: `thiserror` enums in library crates that already have dependencies; hand-written
   `Display` in the dependency-free crates; `anyhow` only in the binary. No `unwrap()` or
   `expect()` outside tests (clippy denies `unwrap_used`).
-- `unsafe`: only in `capture-macos` and `portacap-app/src/frame_bridge.rs`. Every block has a
-  `// SAFETY:` comment. Wrap Objective-C calls in small safe functions. Never let an
+- `unsafe`: only in `capture-macos`, `capture-windows` (its Windows-only modules) and
+  `portacap-app/src/frame_bridge.rs`. Every block has a `// SAFETY:` comment. Wrap
+  Objective-C and Windows API calls in small safe functions. Never let an
   Objective-C exception cross into Rust: validate inputs before calling (e.g. frame durations
   are taken from the device's own ranges, never built by hand).
 - Threads: capture and audio callbacks never block and never allocate. Use the mailbox, ring
@@ -64,6 +68,9 @@ pure goes there, with tests.
   Allow a lint locally only with `reason = "..."`.
 - Before finishing any task: `cargo fmt --all --check`, `cargo clippy --workspace --all-targets
   -- -D warnings`, `cargo test --workspace` must pass on a Mac. On Linux, the same commands
-  without `--workspace` check the portable crates.
+  without `--workspace` check the portable crates. Check the Windows build from a Mac with
+  `PATH=/opt/homebrew/opt/llvm/bin:$PATH cargo clippy --target x86_64-pc-windows-msvc
+  --workspace --all-targets -- -D warnings` (needs `rustup target add x86_64-pc-windows-msvc`
+  and Homebrew `llvm` for `llvm-rc`).
 - CI: `.gitea/workflows/build.yml` (Linux job for portable crates, `macos-arm64` runner for the
   app and bundle).

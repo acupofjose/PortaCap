@@ -7,6 +7,7 @@ members = [
     "crates/fake-capture",
     "crates/signal-probe",
     "crates/capture-macos",
+    "crates/capture-windows",
     "crates/audio-passthrough",
     "crates/portacap-app",
 ]
@@ -18,6 +19,7 @@ default-members = [
     "crates/audio-core",
     "crates/fake-capture",
     "crates/signal-probe",
+    "crates/capture-windows",
 ]
 
 [workspace.package]
@@ -35,6 +37,7 @@ audio-core = { path = "crates/audio-core" }
 fake-capture = { path = "crates/fake-capture" }
 signal-probe = { path = "crates/signal-probe" }
 capture-macos = { path = "crates/capture-macos" }
+capture-windows = { path = "crates/capture-windows" }
 audio-passthrough = { path = "crates/audio-passthrough" }
 
 # UI. See docs/DECISIONS.md (D-001) for why this is the crates.io release
@@ -63,6 +66,9 @@ rtrb = "0.3"
 
 # Support.
 futures = "0.3"
+# Windows draws video as GPUI images (`gpui::RenderImage` holds `image::Frame`s); must be
+# the version gpui-pre uses.
+image = { version = "0.25", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"

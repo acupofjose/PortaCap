@@ -1,16 +1,18 @@
 //! A pretend capture device, so PortaCap can be built, demoed and tested
 //! without a console or a capture stick.
 //!
-//! This crate only produces bytes and timings. The macOS crate copies the
+//! This crate only produces bytes and timings. The macOS crate draws the
 //! bytes into real IOSurface-backed `CVPixelBuffer`s, so the GPU drawing path
-//! is exactly the one real devices use.
+//! is exactly the one real devices use; the Windows crate keeps them in memory.
 //!
 //! Turn it on in the app with `PORTACAP_FAKE=normal` (see [`Scenario`]).
 
+pub mod frame_loop;
 pub mod pattern;
 pub mod schedule;
 pub mod tone;
 
+pub use frame_loop::{FrameTick, run_frame_loop};
 pub use pattern::TestPattern;
 pub use schedule::FrameSchedule;
 pub use tone::TestTone;

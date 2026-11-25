@@ -11,16 +11,19 @@
 //!   60 fps on a 120 Hz display. Paced drawing costs up to one refresh of extra latency, and
 //!   drops a frame when two arrive between refreshes (a 120 fps stick on a 120 Hz display), so
 //!   it is used only while the UI is in front of the game. Measured 2026-11-24 on an MS2130.
+//!
+//! How a frame reaches the screen depends on the system. On macOS the `CVPixelBuffer` goes to
+//! GPUI's `surface()` as it is, with no copy. GPUI has no video surface on Windows yet, so
+//! there each new frame is converted to BGRA on the CPU and drawn as an image (D-018).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use capture_core::{CadenceTracker, FourCc, FrameMailbox, monotonic_micros};
-use capture_macos::CapturedFrame;
 use display_geometry::{AspectOverride, ScalingMode, Size, place_video};
-use gpui::{Context, IntoElement, ObjectFit, Render, Window, div, prelude::*, px, surface};
+use gpui::{AnyElement, Context, IntoElement, ObjectFit, Render, Window, div, prelude::*, px};
 
-use crate::frame_bridge::to_gpui_pixel_buffer;
+use crate::platform::CapturedFrame;
 
 /// While paced, keep redrawing on every display refresh for this long after the last new frame. Longer than
 /// any frame gap of a live source (a 24 fps source is 42 ms), so pacing never stops mid-stream;
@@ -47,6 +50,10 @@ pub struct VideoView {
     /// Set by the player while UI over the picture is open or animating; then frames are drawn
     /// on display refreshes instead of on arrival.
     pub is_ui_animating: bool,
+    /// The image made from the frame on screen, and that frame's arrival time, so a redraw
+    /// without a new frame does not convert it again.
+    #[cfg(target_os = "windows")]
+    converted_image: Option<(u64, Arc<gpui::RenderImage>)>,
 }
 
 impl VideoView {
@@ -67,6 +74,8 @@ impl VideoView {
             aspect_override,
             reserved_height: 0.0,
             is_ui_animating: false,
+            #[cfg(target_os = "windows")]
+            converted_image: None,
         }
     }
 
@@ -96,7 +105,7 @@ impl VideoView {
     }
 
     /// GPUI aborts the process if `surface()` gets anything but NV12
-    /// full range. The capture session always asks for it, but we check
+    /// full range (and the Windows conversion reads only NV12). The capture session always asks for it, but we check
     /// rather than trust, and skip the frame instead of crashing.
     fn is_drawable(&mut self, frame: &CapturedFrame) -> bool {
         let format = frame.buffer.pixel_format();
@@ -137,9 +146,7 @@ impl Render for VideoView {
             self.scaling_mode,
             self.aspect_override,
         );
-        let Some(pixel_buffer) = to_gpui_pixel_buffer(&frame.buffer) else {
-            return container;
-        };
+        let Some(picture) = self.picture_element(&frame, window) else { return container };
         container.child(
             div()
                 .absolute()
@@ -147,7 +154,55 @@ impl Render for VideoView {
                 .top(px(placement.y))
                 .w(px(placement.width))
                 .h(px(placement.height))
-                .child(surface(pixel_buffer).size_full().object_fit(ObjectFit::Fill)),
+                .child(picture),
         )
     }
+}
+
+impl VideoView {
+    /// The frame as a GPU video surface, without copying it.
+    #[cfg(target_os = "macos")]
+    #[allow(clippy::unused_self, reason = "same signature as the Windows version")]
+    fn picture_element(
+        &mut self,
+        frame: &CapturedFrame,
+        _window: &mut Window,
+    ) -> Option<AnyElement> {
+        let pixel_buffer = crate::frame_bridge::to_gpui_pixel_buffer(&frame.buffer)?;
+        Some(gpui::surface(pixel_buffer).size_full().object_fit(ObjectFit::Fill).into_any_element())
+    }
+
+    /// The frame as a BGRA image. Converted once per new frame; the image it replaces is
+    /// removed from GPUI's texture atlas, which otherwise keeps every image ever drawn.
+    #[cfg(target_os = "windows")]
+    fn picture_element(
+        &mut self,
+        frame: &CapturedFrame,
+        window: &mut Window,
+    ) -> Option<AnyElement> {
+        let arrival = frame.sample.arrival_micros;
+        let is_converted = self.converted_image.as_ref().is_some_and(|(at, _)| *at == arrival);
+        if !is_converted {
+            let image = Arc::new(to_render_image(&frame.buffer)?);
+            if let Some((_, old)) = self.converted_image.replace((arrival, image))
+                && let Err(error) = window.drop_image(old)
+            {
+                tracing::warn!(%error, "could not free the previous video frame");
+            }
+        }
+        let (_, image) = self.converted_image.as_ref()?;
+        let source = gpui::ImageSource::Render(Arc::clone(image));
+        Some(gpui::img(source).size_full().object_fit(ObjectFit::Fill).into_any_element())
+    }
+}
+
+/// Converts an NV12 frame into a GPUI image (BGRA bytes, despite the `RgbaImage` container).
+#[cfg(target_os = "windows")]
+fn to_render_image(buffer: &capture_core::Nv12Image) -> Option<gpui::RenderImage> {
+    let mut bgra = Vec::new();
+    buffer.write_bgra(&mut bgra);
+    let width = u32::try_from(buffer.width()).ok()?;
+    let height = u32::try_from(buffer.height()).ok()?;
+    let pixels = image::RgbaImage::from_raw(width, height, bgra)?;
+    Some(gpui::RenderImage::new(vec![image::Frame::new(pixels)]))
 }

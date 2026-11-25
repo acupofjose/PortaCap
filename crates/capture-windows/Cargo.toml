@@ -1,0 +1,28 @@
+[package]
+name = "capture-windows"
+description = "Windows capture for PortaCap: Media Foundation device discovery, hot-plug, capture sessions and the synthetic test source."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The portable parts build and test on any system; the Windows API code is only built on
+# Windows (see lib.rs).
+[dependencies]
+capture-core.workspace = true
+fake-capture.workspace = true
+tracing.workspace = true
+
+# The same `windows` release gpui-pre-windows uses, so it is compiled once.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_System_Com",
+    "Win32_System_Power",
+] }
+
+[lints]
+workspace = true

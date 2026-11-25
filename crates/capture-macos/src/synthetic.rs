@@ -1,79 +1,25 @@
-//! A fake capture device that produces real IOSurface-backed `CVPixelBuffer`s.
+//! The fake capture device on macOS: real IOSurface-backed `CVPixelBuffer`s.
 //!
 //! Lets the whole app, including the GPU drawing path, run without hardware:
-//! `PORTACAP_FAKE=normal` (or `30in60`, `black`, `disappear`).
+//! `PORTACAP_FAKE=normal` (or `30in60`, `black`, `disappear`). The device list, modes and
+//! frame timing are shared with other platforms (`capture_core::fake_device`,
+//! `fake_capture::run_frame_loop`); only the drawing into pixel buffers lives here.
 
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant};
 
 use capture_core::{
-    CaptureDevice, CaptureError, FourCc, FrameDuration, FrameRateRange, FrameSample, ModeChoice,
-    NegotiationOutcome, VideoMode, monotonic_micros,
+    CaptureError, FourCc, FrameSample, ModeChoice, NegotiationOutcome, StartReport,
+    monotonic_micros,
 };
 use fake_capture::pattern::Nv12Planes;
-use fake_capture::{FrameSchedule, Scenario, TestPattern};
+use fake_capture::{FrameTick, Scenario, TestPattern, run_frame_loop};
 use objc2::runtime::AnyObject;
 use objc2_foundation::{NSDictionary, NSString, ns_string};
 
 use crate::pixel_buffer::PixelBuffer;
-use crate::session::{RunningCapture, StartReport};
+use crate::session::RunningCapture;
 use crate::{CaptureSinks, CapturedFrame, ffi};
-
-/// The fake device's unique id. Never collides with a real AVFoundation id.
-pub const FAKE_DEVICE_ID: &str = "dev.portacap.fake-device";
-
-/// Delivery jitter, to keep the stats HUD honest.
-const FAKE_JITTER: Duration = Duration::from_micros(400);
-
-/// The fake device, as it appears in the device list.
-pub fn fake_device() -> CaptureDevice {
-    CaptureDevice {
-        unique_id: FAKE_DEVICE_ID.into(),
-        model_id: "PortaCap Test Pattern".into(),
-        name: "Test Pattern (no hardware)".into(),
-        manufacturer: "PortaCap".into(),
-        usb_ids: None,
-    }
-}
-
-/// Two fake devices, so switching between devices can be tried without hardware.
-/// They behave the same; only the names and ids differ.
-pub fn fake_devices() -> Vec<CaptureDevice> {
-    let second = CaptureDevice {
-        unique_id: format!("{FAKE_DEVICE_ID}-b"),
-        model_id: "PortaCap Test Pattern B".into(),
-        name: "Second Test Pattern (no hardware)".into(),
-        manufacturer: "PortaCap".into(),
-        usb_ids: None,
-    };
-    vec![fake_device(), second]
-}
-
-/// Modes the fake device offers, shaped like a USB 3 capture stick.
-pub fn fake_device_modes() -> Vec<VideoMode> {
-    let fixed = |fps: f64| {
-        let duration = FrameDuration { value: 1_000_000, timescale: (fps * 1_000_000.0) as i32 };
-        FrameRateRange {
-            min_fps: fps,
-            max_fps: fps,
-            min_frame_duration: duration,
-            max_frame_duration: duration,
-        }
-    };
-    let mode = |index, width, height, pixel_format, fps| VideoMode {
-        index,
-        width,
-        height,
-        pixel_format,
-        frame_rate_ranges: vec![fixed(fps)],
-    };
-    vec![
-        mode(0, 1920, 1080, FourCc::NV12_FULL_RANGE, 60.0),
-        mode(1, 1280, 720, FourCc::NV12_FULL_RANGE, 60.0),
-        mode(2, 1920, 1080, FourCc::MJPEG, 30.0),
-    ]
-}
 
 /// Starts the fake device in `scenario` with the chosen mode.
 ///
@@ -100,8 +46,7 @@ pub fn start_fake_capture(
     Ok((RunningCapture::new(stop_sender, worker), report))
 }
 
-/// The fake device's frame loop: draws and delivers frames at `fps` until told to
-/// stop, imitating the chosen scenario (black picture, repeats, unplug).
+/// Draws and delivers the frames the shared loop asks for until told to stop.
 fn run_fake_device(
     scenario: Scenario,
     width: usize,
@@ -114,42 +59,22 @@ fn run_fake_device(
         Scenario::Black => TestPattern::new(width, height).black(),
         _ => TestPattern::new(width, height),
     };
-    let mut schedule = FrameSchedule::new(fps, FAKE_JITTER);
-    let started = Instant::now();
-    let disappear_after = scenario.disappears_after_seconds().map(Duration::from_secs);
-
-    let mut next_due = Instant::now();
-    for frame_index in 0_u64.. {
-        // Pace against an absolute deadline so the time spent drawing a frame and the
-        // sleep overshoot do not add to the interval and drag the rate below target.
-        next_due += schedule.next_delay();
-        let now = Instant::now();
-        if now.saturating_duration_since(next_due) > schedule.frame_interval() {
-            // Drawing is slower than the target rate: skip the backlog, no catch-up burst.
-            next_due = now;
-        }
-        // `recv_timeout` doubles as the frame pacing sleep and the stop check.
-        match stop_receiver.recv_timeout(next_due.saturating_duration_since(now)) {
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
-        }
-        if disappear_after.is_some_and(|limit| started.elapsed() > limit) {
+    run_frame_loop(scenario, fps, stop_receiver, |tick| {
+        let FrameTick::Picture(picture_index) = tick else {
             tracing::info!("fake device: simulating an unplugged device");
-            // Stay alive but silent, like a stick whose USB link dropped.
-            let _ = stop_receiver.recv();
-            return;
-        }
-        let picture_index = frame_index / scenario.repeat_count();
+            return false;
+        };
         let Some(buffer) = render_frame(&pattern, width, height, picture_index) else {
             tracing::error!("fake device: could not create a pixel buffer");
-            return;
+            return false;
         };
         let arrival_micros = monotonic_micros();
         let luma = buffer.luma_summary();
         let sample =
             FrameSample { arrival_micros, is_blank: luma.is_blank, fingerprint: luma.fingerprint };
         sinks.deliver(CapturedFrame { buffer, sample });
-    }
+        true
+    });
 }
 
 /// Creates a new IOSurface-backed NV12 buffer and draws the pattern into it.

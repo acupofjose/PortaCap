@@ -20,7 +20,12 @@ pub const ISSUES_URL: &str = "https://github.com/acupofjose/portacap/issues";
 pub const REPOSITORY_URL: &str = "https://github.com/acupofjose/portacap";
 
 /// Generated list: name, version, licence expression and repository, one library per line.
-const THIRD_PARTY_LIBRARIES: &str = include_str!("../resources/third_party_licenses.tsv");
+/// Each system's binary holds different libraries, so each has its own list.
+#[cfg(target_os = "macos")]
+const THIRD_PARTY_LIBRARIES: &str = include_str!("../resources/third_party_licenses-macos.tsv");
+/// See the macOS list above.
+#[cfg(not(target_os = "macos"))]
+const THIRD_PARTY_LIBRARIES: &str = include_str!("../resources/third_party_licenses-windows.tsv");
 
 /// One open source library built into the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,13 +54,14 @@ pub fn library_version(name: &str) -> Option<&'static str> {
         .map(|library| library.version)
 }
 
-/// Text to paste into a bug report: version, build and Mac.
-pub fn summary(macos_version: &str) -> String {
+/// Text to paste into a bug report: version, build and system (for example
+/// "macOS Version 26.1 (Build 25B78)").
+pub fn summary(system: &str) -> String {
     let gpui = library_version("gpui-pre").unwrap_or("?");
     let kit = library_version("gpui-kit").unwrap_or("?");
     format!(
         "PortaCap {VERSION}\nBuild {GIT_COMMIT} ({BUILD_DATE}, {BUILD_PROFILE})\n\
-         macOS {macos_version}\nGPUI {gpui} · gpui-kit {kit}"
+         {system}\nGPUI {gpui} · gpui-kit {kit}"
     )
 }
 

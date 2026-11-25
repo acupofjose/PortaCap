@@ -9,7 +9,8 @@ use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 
 use capture_core::{
-    CaptureError, FourCc, ModeChoice, NegotiationOutcome, VideoMode, compare_requested_and_active,
+    CaptureError, CaptureRequest, FourCc, ModeChoice, NegotiationOutcome, StartReport,
+    compare_requested_and_active,
 };
 use dispatch2::DispatchQueue;
 use objc2::rc::{Retained, autoreleasepool};
@@ -28,26 +29,6 @@ use crate::sample_delegate::VideoSampleDelegate;
 /// draws only NV12 full range (`420f`), so AVFoundation converts YUY2 and
 /// decodes MJPEG for us, on its own optimised path.
 const OUTPUT_PIXEL_FORMAT: FourCc = FourCc::NV12_FULL_RANGE;
-
-/// What to capture.
-#[derive(Debug, Clone)]
-pub struct CaptureRequest {
-    /// AVFoundation `uniqueID` of the device.
-    pub device_unique_id: String,
-    /// Mode and frame rate to lock.
-    pub choice: ModeChoice,
-}
-
-/// What the device actually did after setup.
-#[derive(Debug, Clone)]
-pub struct StartReport {
-    /// The mode the device is using.
-    pub active_mode: VideoMode,
-    /// The frame rate the device is using.
-    pub active_fps: f64,
-    /// Whether that matches the request.
-    pub outcome: NegotiationOutcome,
-}
 
 /// A running capture. Dropping it stops the session and waits for the
 /// session thread to finish.

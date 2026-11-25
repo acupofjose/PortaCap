@@ -14,6 +14,7 @@ use gpui_kit::component::{
 
 use crate::actions::{CheckForUpdates, ReportIssue, ShowAbout, ShowLicenses};
 use crate::build_info;
+use crate::platform;
 use crate::update_check::{self, UpdateCheck};
 
 /// Width of the Help dialogs.
@@ -93,7 +94,7 @@ fn text_block(lines: &[String], cx: &App) -> AnyElement {
 // ----- About --------------------------------------------------------------------------------
 
 fn show_about(cx: &mut App) {
-    let summary = build_info::summary(&capture_macos::macos_version());
+    let summary = build_info::summary(&platform::system_description());
     in_main_window(cx, move |window, cx| {
         let lines: Vec<String> = std::iter::once(format!("PortaCap {}", build_info::VERSION))
             .chain(["Plays a game console on your Mac through a USB HDMI capture device.".into()])
