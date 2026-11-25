@@ -18,7 +18,7 @@ PORTACAP_FAKE=normal cargo run -p portacap-app   # no hardware: moving test card
 Fake device scenarios: `normal`, `30in60` (game at 30 fps in a 60 fps signal), `black`
 (HDCP-style black screen), `disappear` (unplugs after 8 s).
 
-Build the signed app bundle:
+Build the signed app bundle and its disk image (`dist/PortaCap-<version>-macos-arm64.dmg`):
 
 ```sh
 cargo build --release -p portacap-app
@@ -31,7 +31,7 @@ notary credentials once (it asks for an app-specific password from appleid.apple
 
 ```sh
 xcrun notarytool store-credentials portacap-notary --apple-id <your Apple ID> --team-id <your team id>
-packaging/macos/notarize.sh dist portacap-notary    # submits, waits, staples, re-zips
+packaging/macos/notarize.sh dist portacap-notary    # notarizes the app, then the .dmg
 ```
 
 macOS asks for **camera** and **microphone** access on first launch: that is how macOS lets
@@ -83,7 +83,7 @@ Release builds run on Gitea Actions instead.
 1. **Portable crates** on any Linux runner (`ubuntu-latest`): format, clippy, tests.
 2. **App** on a self-hosted Apple Silicon Mac with the label `macos-arm64`: clippy and tests
    for the whole workspace, release build, bundle, sign, and upload
-   `PortaCap-<version>-macos-arm64.zip` as an artifact. The runner signs with the Developer ID
+   `PortaCap-<version>-macos-arm64.dmg` as an artifact. The runner signs with the Developer ID
    identity in its keychain when there is one (ad-hoc otherwise) and notarizes when the
    `portacap-notary` keychain profile exists. Tags `v*` also publish a Gitea release.
 

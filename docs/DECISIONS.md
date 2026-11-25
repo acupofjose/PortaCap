@@ -79,6 +79,13 @@ then raw over MJPEG, then the preferred resolution. Tests cover MS2109 (USB 2) a
 `packaging/macos/bundle.sh` builds the `.app` with `cp`, `sed`, `plutil`, `codesign` and
 `ditto`, which every Mac has. No extra tool to install on the CI runner.
 
+Releases ship as a disk image (`.dmg`, since 2026-11-24; a `.zip` before). People expect to
+open an image and drag the app to Applications, and an app left in Downloads runs translocated
+from a random read-only path. `packaging/macos/make-dmg.sh` uses only `hdiutil`. Notarization
+is done twice (app, then image), because a ticket staples only to the exact file Apple checked:
+the stapled app keeps working offline once copied out, and the stapled image passes Gatekeeper
+when opened.
+
 ## D-012 — Vendored GPUI 0.2.2 with one shader change, for sharp integer scaling
 
 **Updated by D-014:** the same patch now lives in `vendor/gpui-pre-apple` (GPUI 0.3 moved the

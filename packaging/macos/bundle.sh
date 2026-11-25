@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Builds PortaCap.app around a compiled binary, signs it, and zips it.
+# Builds PortaCap.app around a compiled binary, signs it, and packs it into a disk image.
 #
 # Usage:
 #   packaging/macos/bundle.sh <binary> <output-dir> [signing-identity]
 #
 # The signing identity defaults to "-" (ad-hoc), which runs on the machine
 # that built it. For other Macs use a "Developer ID Application: ..." identity
-# and notarize the zip afterwards (see README).
+# and notarize afterwards with notarize.sh (see docs/DEVELOPMENT.md).
 #
 # Environment:
 #   PORTACAP_VERSION  version string for Info.plist (default: from Cargo.toml)
@@ -51,7 +51,5 @@ codesign --force --deep --options runtime "$timestamp_flag" \
     --sign "$signing_identity" "$app_dir"
 codesign --verify --strict --verbose=2 "$app_dir"
 
-zip_path="$output_dir/PortaCap-$version-macos-arm64.zip"
-rm -f "$zip_path"
-ditto -c -k --keepParent "$app_dir" "$zip_path"
-echo "Built $zip_path"
+"$script_dir/make-dmg.sh" "$app_dir" "$output_dir/PortaCap-$version-macos-arm64.dmg" \
+    "$signing_identity"
