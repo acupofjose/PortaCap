@@ -45,7 +45,7 @@ jobs:
 
   macos-app:
     name: App (macOS, Apple Silicon)
-    runs-on: macos-14
+    runs-on: macos-15
     needs: portable-crates
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
@@ -83,8 +83,10 @@ jobs:
           rustup default stable
       - name: Lint (whole workspace)
         run: cargo clippy --workspace --all-targets -- -D warnings
+      # One test at a time, output shown: a native crash (access violation) kills the whole
+      # test program, and this way the last name printed is the test that crashed.
       - name: Test (whole workspace)
-        run: cargo test --workspace
+        run: cargo test --workspace -- --test-threads=1 --nocapture
       - name: Build
         run: cargo build --release -p portacap-app
       - name: Upload app
