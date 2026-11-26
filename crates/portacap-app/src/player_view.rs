@@ -36,6 +36,7 @@ use crate::video_view::VideoView;
 
 mod chrome;
 mod panel_actions;
+mod pointer_hiding;
 mod stats_overlay;
 mod telemetry;
 
@@ -43,7 +44,8 @@ mod telemetry;
 const OVERLAY_REFRESH: Duration = Duration::from_millis(250);
 /// Frames that must arrive after a capture starts before its rate is judged against the mode.
 const MIN_FRAMES_BEFORE_DELIVERY_CHECK: u64 = 180;
-/// In full screen, the mouse pointer hides after this long without moving.
+/// In full screen, the mouse pointer hides after this long without moving. The settings button
+/// uses the same delay.
 const CURSOR_HIDE_DELAY: Duration = Duration::from_secs(2);
 /// After launch, the settings button stays visible this long even if the mouse never moves,
 /// so a new user sees where settings are.
@@ -107,6 +109,8 @@ pub struct PlayerView {
     /// When the mouse last moved over the window, for hiding the pointer in full screen
     /// and the settings button everywhere.
     last_mouse_move: Instant,
+    /// When the window last became the one in use; the pointer's hide delay starts over then.
+    window_activated_at: Instant,
     /// When this view was created, for showing the settings button at launch.
     launched_at: Instant,
     /// Seconds between periodic stats log lines (`PORTACAP_LOG_STATS`), if enabled.
@@ -123,6 +127,8 @@ pub struct PlayerView {
     _window_size_watch: Subscription,
     /// Saves the settings (window size included) when the window closes or the app quits.
     _save_on_close: Subscription,
+    /// Hides the pointer afresh after the window was left and come back to.
+    _activation_watch: Subscription,
     _hotplug: Option<HotplugWatcher>,
     /// Keeps the display awake while the app is open (a player with a controller never
     /// touches the Mac), and keeps App Nap from slowing the app's timers and drawing while its
@@ -174,6 +180,8 @@ impl PlayerView {
         let window_size_watch =
             cx.observe_window_bounds(window, |view, window, _| view.remember_window_size(window));
         let save_on_close = cx.on_release(|view, _| view.settings.save());
+        let activation_watch =
+            cx.observe_window_activation(window, Self::window_activation_changed);
 
         let mut view = Self {
             show_stats: settings.show_stats,
@@ -198,10 +206,12 @@ impl PlayerView {
             overlay_drag: None,
             _window_size_watch: window_size_watch,
             _save_on_close: save_on_close,
+            _activation_watch: activation_watch,
             settings_sheet: None,
             audio_input_names: Vec::new(),
             needs_audio_input_refresh: false,
             last_mouse_move: Instant::now(),
+            window_activated_at: Instant::now(),
             launched_at: Instant::now(),
             stats_log_interval: telemetry::stats_log_interval_from_env(),
             last_stats_log: Instant::now(),
@@ -826,12 +836,7 @@ impl Render for PlayerView {
         let settings_button = self.settings_button(window, cx);
         let title_bar = self.title_bar(window, cx);
         let status_bar = self.status_bar(&report, cx);
-        let is_cursor_hidden = window.is_fullscreen()
-            && !self.is_settings_open
-            && self.last_mouse_move.elapsed() > CURSOR_HIDE_DELAY;
-        if self.log_pointer_change(is_cursor_hidden) && is_cursor_hidden {
-            platform::hide_pointer_until_mouse_moves();
-        }
+        self.update_pointer_hiding(window);
 
         // Overlays sit on the picture area only, never on the title bar or status bar.
         let picture_area = div()

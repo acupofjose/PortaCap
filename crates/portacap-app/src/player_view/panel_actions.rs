@@ -209,7 +209,7 @@ impl PlayerView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::path::PathBuf;
 
     use crate::platform::FAKE_DEVICE_ID;
@@ -223,13 +223,16 @@ mod tests {
     use crate::settings_sheet::SettingsTab;
 
     /// A player view inside gpui-kit's root view, as `main` opens it, so sheets can be shown.
-    struct TestPlayer {
-        window: WindowHandle<Root>,
+    pub(in crate::player_view) struct TestPlayer {
+        pub(in crate::player_view) window: WindowHandle<Root>,
         view: Entity<PlayerView>,
     }
 
     /// Opens a view on the fake devices, silent, saving to a temporary file.
-    fn open_view(cx: &mut TestAppContext, name: &str) -> (TestPlayer, PathBuf) {
+    pub(in crate::player_view) fn open_view(
+        cx: &mut TestAppContext,
+        name: &str,
+    ) -> (TestPlayer, PathBuf) {
         let path =
             std::env::temp_dir().join(format!("portacap-{}-{name}.json", std::process::id()));
         let _ = std::fs::remove_file(&path);
@@ -255,7 +258,7 @@ mod tests {
         (TestPlayer { window, view }, path)
     }
 
-    fn update<R>(
+    pub(in crate::player_view) fn update<R>(
         player: &TestPlayer,
         cx: &mut TestAppContext,
         f: impl FnOnce(&mut PlayerView, &mut Window, &mut Context<PlayerView>) -> R,
@@ -291,7 +294,10 @@ mod tests {
     }
 
     /// Draws one frame without letting time pass.
-    fn draw_now(player: &TestPlayer, cx: &mut TestAppContext) -> VisualTestContext {
+    pub(in crate::player_view) fn draw_now(
+        player: &TestPlayer,
+        cx: &mut TestAppContext,
+    ) -> VisualTestContext {
         let mut visual = VisualTestContext::from_window(player.window.into(), cx);
         visual.update(|window, cx| window.draw(cx).clear(cx));
         visual
