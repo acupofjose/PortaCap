@@ -75,5 +75,5 @@ pure goes there, with tests.
   `PATH=/opt/homebrew/opt/llvm/bin:$PATH cargo clippy --target x86_64-pc-windows-msvc
   --workspace --all-targets -- -D warnings` (needs `rustup target add x86_64-pc-windows-msvc`
   and Homebrew `llvm` for `llvm-rc`).
-- CI: `.gitea/workflows/build.yml` (Linux job for portable crates, `macos-arm64` runner for the
-  app and bundle).
+- CI: `.gitea/workflows/build.yml` (Linux job for portable crates, `macos-arm64` and
+  `windows-x64` self-hosted runners for the app and its downloads).

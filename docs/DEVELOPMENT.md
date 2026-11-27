@@ -114,7 +114,7 @@ tests on Windows and uploads the zip made by `packaging\windows\bundle.ps1` (D-0
 
 Release builds run on Gitea Actions instead.
 
-`.gitea/workflows/build.yml` runs two jobs:
+`.gitea/workflows/build.yml` runs three jobs:
 
 1. **Portable crates** on any Linux runner (`ubuntu-latest`): format, clippy, tests.
 2. **App** on a self-hosted Apple Silicon Mac with the label `macos-arm64`: clippy and tests
@@ -122,6 +122,9 @@ Release builds run on Gitea Actions instead.
    `PortaCap-<version>-macos-arm64.dmg` as an artifact. The runner signs with the Developer ID
    identity in its keychain when there is one (ad-hoc otherwise) and notarizes when the
    `portacap-notary` keychain profile exists. Tags `v*` also publish a Gitea release.
+3. **App** on a self-hosted Windows PC with the label `windows-x64`: the licence and
+   hardware-test checks, clippy and tests for the whole workspace, and the unsigned zip from
+   `packaging\windows\bundle.ps1` as an artifact. Tags do not attach it to the release.
 
 Set up the Mac runner once:
 
@@ -135,6 +138,25 @@ act_runner register --instance https://your-gitea.example --token <runner-token>
   --name mac-builder --labels "macos-arm64:host" --no-interactive
 act_runner daemon                       # or install it as a launchd service
 ```
+
+Set up the Windows runner once. It needs Git, Node.js (for the actions), Python, rustup and
+the Visual Studio C++ build tools, all on the `PATH`. Download
+`gitea-runner-<version>-windows-amd64.exe` from <https://gitea.com/gitea/runner/releases>,
+compare its SHA-256 with `checksums.txt` from the same release, and put it in its own folder
+as `gitea-runner.exe`. Then, in PowerShell in that folder:
+
+```powershell
+.\gitea-runner.exe config init
+.\gitea-runner.exe config set runner.node_download false
+.\gitea-runner.exe config set cache.enabled false
+.\gitea-runner.exe register --config config.yaml
+.\gitea-runner.exe daemon --config config.yaml
+```
+
+`register` asks for the instance URL, the registration token (repository Settings > Actions >
+Runners), a name and the labels: answer `windows-x64:host`. The `.runner` file it writes is a
+secret. The runner works only while `daemon` runs. In host mode a job runs as your user with no
+sandbox, so register it only for repositories you trust.
 
 Actions must be enabled for the repository (Settings > Repository > Actions). The optional
 smoke test opens a window, so it only runs when the repository variable

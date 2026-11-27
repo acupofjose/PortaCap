@@ -1,11 +1,11 @@
 # Gitea Actions: checks the portable crates on Linux, then builds, tests and
-# bundles the app on a self-hosted Apple Silicon Mac runner.
+# bundles the app on a self-hosted Apple Silicon Mac runner and a self-hosted Windows runner
+# (D-018).
 #
-# The Windows build (D-018) runs only on GitHub Actions (.github/workflows/ci.yml): this
-# Gitea has no Windows runner. To add one, register act_runner on a Windows machine with a
-# label such as `windows-x64:host` and copy the `windows-app` job from ci.yml.
+# Windows runner setup (once): see docs/DEVELOPMENT.md, "Continuous integration". It is
+# registered with the label `windows-x64:host`.
 #
-# Runner setup (once): install act_runner on an Apple Silicon Mac in host
+# Mac runner setup (once): install act_runner on an Apple Silicon Mac in host
 # mode and register it with the label `macos-arm64`, e.g.
 #   act_runner register --labels "macos-arm64:host"
 # The Mac needs Xcode Command Line Tools, Node.js (for actions/checkout) and
@@ -153,3 +153,63 @@ jobs:
         uses: akkuman/gitea-release-action@v1
         with:
           files: dist/*.dmg
+
+  windows-app:
+    name: App (Windows, x64)
+    runs-on: windows-x64
+    needs: portable-crates
+    # Also a host-mode runner on a developer's own PC, so the same rule as for the Mac: code
+    # from a fork never runs here.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    env:
+      # Choose the toolchain for this job only; the PC's own rustup default stays as it is.
+      RUSTUP_TOOLCHAIN: stable
+    # Windows PowerShell refuses to run script files by default, which includes the ones the
+    # runner writes for each step. cmd has no such rule; the two repository scripts below
+    # allow themselves for that one process.
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The runner removes the workspace after a job. Building outside it keeps GPUI from
+      # being rebuilt from scratch every time.
+      - name: Keep build output between jobs
+        run: echo CARGO_TARGET_DIR=%LOCALAPPDATA%\portacap-ci-target>>"%GITHUB_ENV%"
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+
+      # The same two checks as on Linux, here with Windows line endings, text encoding and
+      # wording.
+      - name: Open source licence list is current
+        run: python scripts/third_party_licenses.py --check
+
+      - name: Hardware-test log checker
+        run: python -m unittest discover tools/hwtest
+
+      - name: Hardware-test script starts (Windows PowerShell)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\hwtest.ps1 list
+
+      - name: Lint (whole workspace)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # One test at a time, output shown: a native crash (access violation) kills the whole
+      # test program, and this way the last name printed is the test that crashed.
+      - name: Test (whole workspace)
+        run: cargo test --workspace -- --test-threads=1 --nocapture
+
+      - name: Build and pack (unsigned)
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\bundle.ps1
+
+      - name: Upload app
+        uses: actions/upload-artifact@v3
+        with:
+          name: PortaCap-windows-x64
+          path: dist/PortaCap-*-windows-x64.zip
+          if-no-files-found: error

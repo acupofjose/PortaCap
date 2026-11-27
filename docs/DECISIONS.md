@@ -255,8 +255,8 @@ How step one is built:
   parts are tested on any machine.
 - **Checks.** Cross-checked from a Mac with `cargo clippy --target x86_64-pc-windows-msvc`
   (gpui-pre's default `windows-manifest` feature needs `llvm-rc` on the Mac, from Homebrew's
-  `llvm`). GitHub Actions builds and tests on `windows-latest`; this Gitea has no Windows
-  runner.
+  `llvm`). GitHub Actions builds and tests on `windows-latest`. Since 2026-11-27 Gitea
+  Actions does too, on a self-hosted PC (label `windows-x64`).
 
 Step two, real capture (2026-11-24):
 
