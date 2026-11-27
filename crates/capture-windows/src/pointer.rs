@@ -3,7 +3,8 @@
 //! macOS has a call for exactly this; Windows does not. A thread can set "no cursor" with
 //! `SetCursor`, and that lasts until the window next answers `WM_SETCURSOR`, which Windows
 //! sends when the mouse moves over it. GPUI answers by setting its own cursor again, so the
-//! pointer comes back by itself. See
+//! pointer comes back by itself. Windows also sends it at times when the mouse has not moved, so
+//! the app repeats the request for as long as the pointer should stay hidden. See
 //! <https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setcursor>.
 
 use windows::Win32::UI::WindowsAndMessaging::SetCursor;

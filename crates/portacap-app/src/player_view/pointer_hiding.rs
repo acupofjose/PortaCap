@@ -1,9 +1,10 @@
 //! Hiding the mouse pointer over a full-screen picture.
 //!
-//! The system is asked once each time the pointer should disappear, and shows it again by
-//! itself when the mouse moves. It also shows it when the user switches to another app, without
-//! the app hearing of any mouse movement. So the rule only applies while the window is the one
-//! in use, and leaving or coming back to the window forgets any earlier request.
+//! The system shows the pointer again by itself when the mouse moves. It also shows it when the
+//! user switches to another app, without the app hearing of any mouse movement. So the rule only
+//! applies while the window is the one in use, and leaving or coming back to the window forgets
+//! any earlier request. macOS is asked once each time the pointer should disappear; Windows is
+//! asked on every draw while it should stay hidden (`platform::MUST_REPEAT_POINTER_HIDING`).
 
 use std::time::{Duration, Instant};
 
@@ -14,14 +15,15 @@ use crate::platform;
 
 impl PlayerView {
     /// Hides the pointer once it has rested over a full-screen picture. Called on every draw.
-    pub(super) fn update_pointer_hiding(&mut self, window: &Window) {
+    pub(super) fn update_pointer_hiding(&mut self, window: &Window, is_dialog_open: bool) {
         let resting_time = self.last_mouse_move.elapsed().min(self.window_activated_at.elapsed());
         let is_hidden = should_hide_pointer(
             window.is_fullscreen() && window.is_window_active(),
-            self.is_settings_open,
+            self.is_settings_open || is_dialog_open,
             resting_time,
         );
-        if self.log_pointer_change(is_hidden) && is_hidden {
+        let has_changed = self.log_pointer_change(is_hidden);
+        if should_request_hiding(is_hidden, has_changed, platform::MUST_REPEAT_POINTER_HIDING) {
             platform::hide_pointer_until_mouse_moves();
         }
     }
@@ -42,13 +44,19 @@ impl PlayerView {
 }
 
 /// Whether the pointer should be out of sight: the picture fills the screen of the window in
-/// use, no settings are open, and the pointer has rested for the hide delay.
+/// use, no settings or dialog are open, and the pointer has rested for the hide delay.
 fn should_hide_pointer(
     is_active_full_screen: bool,
-    is_settings_open: bool,
+    is_ui_open: bool,
     resting_time: Duration,
 ) -> bool {
-    is_active_full_screen && !is_settings_open && resting_time > CURSOR_HIDE_DELAY
+    is_active_full_screen && !is_ui_open && resting_time > CURSOR_HIDE_DELAY
+}
+
+/// Whether to ask the system on this draw: when the pointer has just become due to hide, and
+/// on a system that may have shown it again since, on every draw for as long as it is due.
+fn should_request_hiding(is_hidden: bool, has_changed: bool, must_repeat: bool) -> bool {
+    is_hidden && (has_changed || must_repeat)
 }
 
 #[cfg(test)]
@@ -57,7 +65,7 @@ mod tests {
 
     use gpui::TestAppContext;
 
-    use super::should_hide_pointer;
+    use super::{should_hide_pointer, should_request_hiding};
     use crate::player_view::panel_actions::tests::{TestPlayer, draw_now, open_view, update};
 
     /// Makes the mouse look still for a minute, then draws, and says whether the view has
@@ -81,6 +89,14 @@ mod tests {
         assert!(!should_hide_pointer(false, false, rested));
         assert!(!should_hide_pointer(true, true, rested));
         assert!(!should_hide_pointer(true, false, Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn repeats_the_request_only_where_the_system_may_undo_it() {
+        assert!(should_request_hiding(true, true, false));
+        assert!(!should_request_hiding(true, false, false));
+        assert!(should_request_hiding(true, false, true));
+        assert!(!should_request_hiding(false, true, true));
     }
 
     #[gpui::test]

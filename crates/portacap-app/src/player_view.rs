@@ -834,14 +834,15 @@ impl Render for PlayerView {
         let report = self.signal_report();
         let stats = self.stats_overlay(window, cx);
         let settings_sheet = self.settings_sheet_layer(window, cx);
-        let is_ui_animating = settings_sheet.is_some() || window.has_active_dialog(cx);
+        let is_dialog_open = window.has_active_dialog(cx);
+        let is_ui_animating = settings_sheet.is_some() || is_dialog_open;
         self.update_video_pacing(is_ui_animating, cx);
         let message = self.centred_message(&report, cx);
         let toast = self.status.as_ref().map(|(text, _)| overlays::status_toast(text));
         let settings_button = self.settings_button(window, cx);
         let title_bar = self.title_bar(window, cx);
         let status_bar = self.status_bar(&report, cx);
-        self.update_pointer_hiding(window);
+        self.update_pointer_hiding(window, is_dialog_open);
 
         // Overlays sit on the picture area only, never on the title bar or status bar.
         let picture_area = div()

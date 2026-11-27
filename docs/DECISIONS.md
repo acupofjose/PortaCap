@@ -319,5 +319,6 @@ Step four, the rest (2026-11-27):
   stays GPUI's. A release build uses the "windows" subsystem and attaches to the terminal it was
   started from, so logs still show there.
 - **Services.** USB link speed is asked of the hub the device is plugged into (read-only
-  queries, D-007). The pointer is hidden with `SetCursor(None)` until it moves. Settings are
+  queries, D-007). The pointer is hidden with `SetCursor(None)`, repeated on every draw while
+  it should stay hidden, because Windows can bring it back without any mouse movement. Settings are
   saved in `%APPDATA%\PortaCap`. The update check uses the `curl.exe` that comes with Windows.
