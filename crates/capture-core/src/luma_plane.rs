@@ -10,8 +10,9 @@
 //! content usually stops the scan within the first rows; only a truly blank frame is read
 //! to the end (about 2 MB for 1080p, well under a millisecond).
 
-/// Brightest luma value that still counts as black. Full-range black is 0 and video-range
-/// black is 16; the margin absorbs capture-chip noise on a black signal.
+/// Brightest luma value that still counts as black in a full-range picture. Full-range black
+/// is 0; the margin absorbs capture-chip noise on a black signal. Video-range pictures need a
+/// higher limit, see [`crate::ColourRange::blank_luma_max`].
 pub const BLANK_LUMA_MAX: u8 = 24;
 
 /// Sample points across and down for the change fingerprint. 16×9 = 144 bytes per frame.
@@ -40,6 +41,7 @@ pub struct LumaPlane<'frame> {
     rows: usize,
     width: usize,
     bytes_per_pixel: usize,
+    blank_luma_max: u8,
 }
 
 impl<'frame> LumaPlane<'frame> {
@@ -59,7 +61,22 @@ impl<'frame> LumaPlane<'frame> {
         let row_bytes = width.checked_mul(bytes_per_pixel)?;
         let has_pixels = rows > 0 && width > 0 && bytes_per_pixel > 0;
         let fits = row_bytes <= bytes_per_row && rows.checked_mul(bytes_per_row)? <= bytes.len();
-        (has_pixels && fits).then_some(Self { bytes, bytes_per_row, rows, width, bytes_per_pixel })
+        (has_pixels && fits).then_some(Self {
+            bytes,
+            bytes_per_row,
+            rows,
+            width,
+            bytes_per_pixel,
+            blank_luma_max: BLANK_LUMA_MAX,
+        })
+    }
+
+    /// Replaces the brightest luma value that counts as black ([`BLANK_LUMA_MAX`] unless
+    /// changed).
+    #[must_use]
+    pub fn with_blank_luma_max(mut self, blank_luma_max: u8) -> Self {
+        self.blank_luma_max = blank_luma_max;
+        self
     }
 
     /// Whether the frame is blank and its change fingerprint.
@@ -67,7 +84,7 @@ impl<'frame> LumaPlane<'frame> {
         LumaSummary { is_blank: self.is_blank(), fingerprint: self.fingerprint() }
     }
 
-    /// True when no pixel in the whole frame is brighter than [`BLANK_LUMA_MAX`].
+    /// True when no pixel in the whole frame is brighter than the black limit.
     pub fn is_blank(&self) -> bool {
         (0..self.rows).all(|row| !self.row_has_content(row))
     }
@@ -78,11 +95,11 @@ impl<'frame> LumaPlane<'frame> {
         if self.bytes_per_pixel == 1 {
             return row_bytes
                 .chunks(SCAN_CHUNK_BYTES)
-                .any(|chunk| chunk.iter().copied().fold(0, u8::max) > BLANK_LUMA_MAX);
+                .any(|chunk| chunk.iter().copied().fold(0, u8::max) > self.blank_luma_max);
         }
         // Packed formats interleave chroma (128 on a black picture), so only every
         // `bytes_per_pixel`-th byte is luma.
-        row_bytes.iter().step_by(self.bytes_per_pixel).any(|&luma| luma > BLANK_LUMA_MAX)
+        row_bytes.iter().step_by(self.bytes_per_pixel).any(|&luma| luma > self.blank_luma_max)
     }
 
     /// FNV-1a over a sparse 16×9 grid: tiny, fast, and good enough to tell frames apart.
@@ -134,6 +151,14 @@ mod tests {
     #[test]
     fn dim_but_above_black_frame_is_not_blank() {
         assert!(!summary(&plane_filled_with(BLANK_LUMA_MAX + 1)).is_blank);
+    }
+
+    #[test]
+    fn the_black_limit_can_be_raised() {
+        let bytes = plane_filled_with(BLANK_LUMA_MAX + 1);
+        let plane = LumaPlane::new(&bytes, BYTES_PER_ROW, ROWS, WIDTH, 1).expect("valid layout");
+        assert!(!plane.is_blank());
+        assert!(plane.with_blank_luma_max(BLANK_LUMA_MAX + 1).is_blank());
     }
 
     #[test]

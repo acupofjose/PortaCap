@@ -1,9 +1,11 @@
-//! User settings, saved as JSON in `~/Library/Application Support/PortaCap/`.
+//! User settings, saved as JSON in `%APPDATA%\PortaCap\` on Windows and in
+//! `~/Library/Application Support/PortaCap/` on macOS.
 //!
 //! Every field has a default, so an old or partly broken file still loads.
 //! A file that does not parse at all is ignored (and logged), never fatal.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use capture_core::{NegotiationPreferences, SavedMode};
@@ -51,7 +53,7 @@ pub struct Settings {
     pub aspect_override: String,
     /// Whether MJPEG modes may be chosen automatically.
     pub allow_compressed_modes: bool,
-    /// Highest frame rate worth capturing. 120 suits ProMotion MacBook Pros.
+    /// Highest frame rate worth capturing. 120 suits high-refresh displays.
     pub display_refresh_hz: f64,
     /// Whether the stats overlay is visible.
     pub show_stats: bool,
@@ -243,17 +245,30 @@ impl Settings {
 /// Where settings live. `PORTACAP_SETTINGS_PATH` overrides it, so tests and
 /// experiments never touch the real file.
 fn settings_path() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("PORTACAP_SETTINGS_PATH") {
+    settings_path_from(|name| std::env::var_os(name))
+}
+
+/// [`settings_path`] with the environment passed in as `variable`, so tests can try any
+/// environment without changing the real one. `None` if the system gives no place to save.
+fn settings_path_from(variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    if let Some(path) = variable("PORTACAP_SETTINGS_PATH") {
         return Some(PathBuf::from(path));
     }
-    let home = std::env::var_os("HOME")?;
-    Some(
-        PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("PortaCap")
-            .join("settings.json"),
-    )
+    Some(application_data_directory(variable)?.join("PortaCap").join("settings.json"))
+}
+
+/// The user's roaming application data folder. `HOME` is normally unset on Windows.
+#[cfg(target_os = "windows")]
+fn application_data_directory(variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    // An empty value would make a path relative to wherever the app was started from.
+    variable("APPDATA").filter(|value| !value.is_empty()).map(PathBuf::from)
+}
+
+/// The user's Application Support folder (also used by the portable build on other systems).
+#[cfg(not(target_os = "windows"))]
+fn application_data_directory(variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let home = variable("HOME")?;
+    Some(PathBuf::from(home).join("Library").join("Application Support"))
 }
 
 #[cfg(test)]
@@ -320,15 +335,63 @@ mod tests {
         assert_eq!(broken, OverlayOffset::default());
     }
 
+    /// The second save renames over an existing file, which not every system call allows.
     #[test]
     fn save_replaces_the_file_and_leaves_no_temporary() {
         let directory = std::env::temp_dir().join(format!("portacap-test-{}", std::process::id()));
         let path = directory.join("settings.json");
-        let settings = Settings { file: Some(path.clone()), ..Settings::default() };
-        settings.save();
-        assert!(path.exists());
-        assert!(!path.with_extension("json.tmp").exists());
+        let mut settings = Settings { file: Some(path.clone()), ..Settings::default() };
+        for volume in [0.25, 0.5] {
+            settings.volume = volume;
+            settings.save();
+            let text = std::fs::read_to_string(&path).expect("settings were written");
+            let saved: Settings = serde_json::from_str(&text).expect("settings parse");
+            assert!((saved.volume - volume).abs() < f32::EPSILON, "{}", saved.volume);
+            assert!(!path.with_extension("json.tmp").exists());
+        }
         let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// An environment holding only the given variables.
+    fn environment<'a>(
+        variables: &'a [(&'a str, &'a str)],
+    ) -> impl Fn(&str) -> Option<OsString> + 'a {
+        |name| {
+            variables.iter().find(|(key, _)| *key == name).map(|(_, value)| OsString::from(value))
+        }
+    }
+
+    #[test]
+    fn the_override_variable_wins() {
+        let variables =
+            [("PORTACAP_SETTINGS_PATH", "elsewhere.json"), ("APPDATA", "data"), ("HOME", "home")];
+        let path = settings_path_from(environment(&variables));
+        assert_eq!(path, Some(PathBuf::from("elsewhere.json")));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_saves_under_app_data_without_needing_home() {
+        let variables = [("APPDATA", r"C:\Users\player\AppData\Roaming")];
+        let path = settings_path_from(environment(&variables));
+        let expected = r"C:\Users\player\AppData\Roaming\PortaCap\settings.json";
+        assert_eq!(path, Some(PathBuf::from(expected)));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_without_app_data_has_no_settings_file() {
+        assert_eq!(settings_path_from(environment(&[("HOME", "home")])), None);
+        assert_eq!(settings_path_from(environment(&[("APPDATA", "")])), None);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn macos_saves_under_application_support() {
+        let path = settings_path_from(environment(&[("HOME", "/Users/player")]));
+        let expected = "/Users/player/Library/Application Support/PortaCap/settings.json";
+        assert_eq!(path, Some(PathBuf::from(expected)));
+        assert_eq!(settings_path_from(environment(&[])), None);
     }
 
     #[test]

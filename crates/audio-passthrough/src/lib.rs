@@ -1,4 +1,4 @@
-//! Plays the capture card's audio through the Mac's current output.
+//! Plays the capture card's audio through the computer's current output.
 //!
 //! Pipeline (all real-time callbacks are allocation-free):
 //!

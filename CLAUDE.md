@@ -4,14 +4,17 @@
 
 - Spec: `docs/SPEC.md`. Decisions and their reasons: `docs/DECISIONS.md`. What works and
   what is unverified: `docs/STATUS.md`. Read STATUS before starting work.
-- Rust stable (1.92+), edition 2024. macOS 15+ on Apple Silicon. A Windows port has started
-  (D-018): fake device only, video drawn as images. UI = GPUI (`gpui-pre`) plus
+- Rust stable (1.92+), edition 2024. macOS 15+ on Apple Silicon, and Windows x64 (D-018;
+  `docs/STATUS.md` says what has been tried there). UI = GPUI (`gpui-pre`) plus
   the gpui-kit component library, versions pinned together in the root `Cargo.toml` (D-014).
   Do not bump them without a dedicated PR and a re-run of the M0 checks in `docs/STATUS.md`.
-  GPUI's Apple renderer is vendored in `vendor/gpui-pre-apple` with one shader patch (D-012);
-  a bump must re-apply `docs/patches/gpui-pre-apple-0.3.14-sharp-surface.patch`.
-- Video path: AVFoundation → `CVPixelBuffer` (NV12 full range, `420f`) → `gpui::surface()`.
-  No CPU copies of pixel data.
+  Three GPUI crates are vendored with small patches (`vendor/README.md`): `gpui-pre-apple`
+  (sharp video scaling, D-012), `gpui-pre` and `gpui-pre-windows` (the Windows video surface,
+  D-018). A bump must re-apply the patches in `docs/patches/`.
+- Video path on macOS: AVFoundation → `CVPixelBuffer` (NV12 full range, `420f`) →
+  `gpui::surface()`, with no CPU copies of pixel data. On Windows: Media Foundation → one copy
+  into `Nv12Image` → `gpui::surface()`, which uploads the planes to the graphics card. Never
+  convert pixels on the CPU.
 - Never write to capture-device firmware, EEPROM or EDID. Vendor HID access is read-only and
   only for allow-listed chips (`crates/signal-probe`).
 - Run without hardware: `PORTACAP_FAKE=normal cargo run -p portacap-app`

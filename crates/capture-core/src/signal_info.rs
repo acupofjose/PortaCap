@@ -168,7 +168,7 @@ impl SignalReport {
             None => lines
                 .push("HDMI input: unknown (this device does not report it over USB)".to_string()),
         }
-        lines.push("HDCP state and EDID: not reported by macOS or UVC".to_string());
+        lines.push("HDCP state and EDID: not reported over UVC".to_string());
         lines
     }
 }

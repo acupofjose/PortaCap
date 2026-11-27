@@ -55,6 +55,7 @@ impl PlayerView {
             is_muted: self.audio_control.is_muted(),
             av_offset_ms: self.audio_control.av_offset_ms(),
             show_stats: self.show_stats,
+            show_status_bar: self.settings.show_status_bar,
             details: self.detail_sections(),
         }
     }
@@ -78,6 +79,7 @@ impl PlayerView {
                 self.show_stats = !self.show_stats;
                 self.save_view_settings(cx);
             }
+            PanelAction::ToggleStatusBar => self.toggle_status_bar_now(),
         }
         cx.notify();
     }
@@ -249,7 +251,14 @@ pub(super) mod tests {
         cx.update(gpui_kit::init);
         let mut view = None;
         let window = cx.add_window(|window, cx| {
-            let player = cx.new(|cx| PlayerView::new(settings, Some(Scenario::Normal), window, cx));
+            let player = cx.new(|cx| {
+                let mut player = PlayerView::new(settings, Some(Scenario::Normal), window, cx);
+                // Frames must not redraw the window by themselves here. In a debug build a
+                // redraw can take longer than the gap between frames, and then
+                // `run_until_parked` would never return (seen on Windows).
+                player.wake_video = futures::channel::mpsc::unbounded().0;
+                player
+            });
             view = Some(player.clone());
             Root::new(player, window, cx)
         });
@@ -467,7 +476,8 @@ pub(super) mod tests {
         visual.simulate_mouse_up(drop, MouseButton::Left, Modifiers::default());
         let mut visual = draw(&player, cx);
         let moved = visual.debug_bounds("stats-overlay").expect("stats drawn");
-        assert!((moved.origin.x - (start.origin.x - px(300.0))).abs() < px(1.0), "{moved:?}");
+        // Right edges: the box hangs from its right side, and its width follows the numbers.
+        assert!((moved.right() - (start.right() - px(300.0))).abs() < px(1.0), "{moved:?}");
         assert!((moved.origin.y - (start.origin.y + px(200.0))).abs() < px(1.0), "{moved:?}");
 
         let text = std::fs::read_to_string(&path).expect("settings were written");

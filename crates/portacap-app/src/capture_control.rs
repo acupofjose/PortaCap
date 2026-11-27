@@ -7,10 +7,16 @@ use crate::platform::{CaptureRequest, CaptureSinks, RunningCapture, StartReport}
 use audio_core::{AudioQuirk, find_matching_audio_device};
 use audio_passthrough::{AudioPassthrough, AudioSource, PassthroughControl};
 use capture_core::{
-    CaptureDevice, ModeChoice, NegotiationPreferences, UsbLocation, UsbSpeed, VideoMode,
-    choose_mode, looks_like_usb2_link,
+    CaptureDevice, ModeChoice, NegotiationPreferences, UsbSpeed, VideoMode, choose_mode,
+    looks_like_usb2_link,
 };
 use fake_capture::Scenario;
+
+/// Shown when no audio input belongs to the device; names the key that picks one.
+#[cfg(target_os = "macos")]
+const NO_AUDIO_INPUT_PROBLEM: &str = "No matching audio input found. Press ⇧A to pick one.";
+#[cfg(not(target_os = "macos"))]
+const NO_AUDIO_INPUT_PROBLEM: &str = "No matching audio input found. Press Shift+A to pick one.";
 
 /// A device that is capturing, with everything we learned while starting it.
 pub struct ActiveCapture {
@@ -119,10 +125,9 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
     })
 }
 
-/// Reads the USB link speed of `device`, if it is a USB camera the registry knows.
+/// Reads the USB link speed of `device`, if it is a USB device the system can find.
 fn read_usb_speed(device: &CaptureDevice) -> Option<UsbSpeed> {
-    let location = UsbLocation::from_unique_id(&device.unique_id)?;
-    let speed = platform::read_usb_speed(location);
+    let speed = platform::read_usb_speed(&device.unique_id);
     tracing::info!(device = %device.name, ?speed, "USB link speed");
     speed
 }
@@ -147,7 +152,7 @@ pub fn start_audio(
             tracing::warn!(device = %device.name, inputs = ?names, "no audio input matches this device");
             return AudioState {
                 quirk,
-                problem: Some("No matching audio input found. Press ⇧A to pick one.".into()),
+                problem: Some(NO_AUDIO_INPUT_PROBLEM.into()),
                 ..AudioState::default()
             };
         };

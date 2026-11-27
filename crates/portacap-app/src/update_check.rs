@@ -1,11 +1,16 @@
 //! Help › Check for Updates: asks GitHub for the newest published release and compares it
 //! with this build's version.
 //!
-//! The request runs `/usr/bin/curl` (part of every macOS install) on a background thread
-//! instead of pulling an HTTP and TLS stack into the app for one request a month. The answer
-//! is parsed here, with tests, so the dialog only has to show an [`UpdateCheck`].
+//! The request runs the system's own curl (`/usr/bin/curl` on macOS, `System32\curl.exe` on
+//! Windows 10 and later) on a background thread instead of pulling an HTTP and TLS stack into
+//! the app for one request a month. The answer is parsed here, with tests, so the dialog only
+//! has to show an [`UpdateCheck`].
 
-use std::process::Command;
+#[cfg(target_os = "windows")]
+use std::ffi::OsString;
+#[cfg(target_os = "windows")]
+use std::path::PathBuf;
+use std::process::{Command, Output};
 
 /// GitHub API address of the newest published release.
 const LATEST_RELEASE_API: &str = "https://api.github.com/repos/acupofjose/portacap/releases/latest";
@@ -13,6 +18,10 @@ const LATEST_RELEASE_API: &str = "https://api.github.com/repos/acupofjose/portac
 pub const RELEASES_PAGE: &str = "https://github.com/acupofjose/portacap/releases";
 /// Give up after this many seconds; the user is waiting on a dialog.
 const TIMEOUT_SECONDS: &str = "10";
+/// Windows process creation flag: run a console program without opening a console window.
+/// <https://learn.microsoft.com/windows/win32/procthread/process-creation-flags>
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// What the update check found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,18 +44,56 @@ pub enum UpdateCheck {
 /// Asks GitHub for the newest release. Blocks for up to ten seconds: call it on a
 /// background thread.
 pub fn check_for_updates(current_version: &str) -> UpdateCheck {
+    request_release(LATEST_RELEASE_API, current_version)
+}
+
+/// Fetches `address` with curl and interprets the answer.
+fn request_release(address: &str, current_version: &str) -> UpdateCheck {
     let user_agent = format!("PortaCap/{current_version}");
-    let output = Command::new("/usr/bin/curl")
+    let output = curl_command()
         .args(["--silent", "--show-error", "--location", "--max-time", TIMEOUT_SECONDS])
         .args(["--header", "Accept: application/vnd.github+json"])
         .args(["--user-agent", &user_agent])
         .args(["--write-out", "\n%{http_code}"])
-        .arg(LATEST_RELEASE_API)
+        .arg(address)
         .output();
-    let output = match output {
-        Ok(output) => output,
-        Err(error) => return UpdateCheck::Failed(format!("could not run curl: {error}")),
-    };
+    match output {
+        Ok(output) => interpret_output(&output, current_version),
+        Err(error) => UpdateCheck::Failed(format!("could not run curl: {error}")),
+    }
+}
+
+/// The system's curl, by absolute path so nothing else on `PATH` can stand in for it.
+#[cfg(not(target_os = "windows"))]
+fn curl_command() -> Command {
+    Command::new("/usr/bin/curl")
+}
+
+/// The system's curl, by absolute path so nothing else on `PATH` can stand in for it.
+#[cfg(target_os = "windows")]
+fn curl_command() -> Command {
+    use std::os::windows::process::CommandExt;
+
+    let mut command = Command::new(windows_curl_path(std::env::var_os("SystemRoot")));
+    // A release build has no console, so Windows would open a new window for curl.
+    command.creation_flags(CREATE_NO_WINDOW);
+    command
+}
+
+/// `System32\curl.exe` under the Windows folder named by `%SystemRoot%`, or under the usual
+/// `C:\Windows` if that is missing or not a full path.
+#[cfg(target_os = "windows")]
+fn windows_curl_path(system_root: Option<OsString>) -> PathBuf {
+    system_root
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+        .join("System32")
+        .join("curl.exe")
+}
+
+/// Splits curl's output into the body and the status code written after it.
+fn interpret_output(output: &Output, current_version: &str) -> UpdateCheck {
     if !output.status.success() {
         let reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
         return UpdateCheck::Failed(if reason.is_empty() {
@@ -103,7 +150,58 @@ pub fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
     use super::*;
+
+    /// Serves one HTTP answer on this computer and returns its address and the request seen.
+    fn serve_once(answer: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a free local port");
+        let address = format!("http://{}/latest", listener.local_addr().expect("bound"));
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("curl connects");
+            let mut request = Vec::new();
+            let mut chunk = [0_u8; 1024];
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                let length = stream.read(&mut chunk).expect("request readable");
+                assert!(length > 0, "request ended early");
+                request.extend_from_slice(&chunk[..length]);
+            }
+            stream.write_all(answer.as_bytes()).expect("answer sent");
+            String::from_utf8_lossy(&request).into_owned()
+        });
+        (address, server)
+    }
+
+    /// Runs the real system curl, so the program path, arguments and output split are checked.
+    #[test]
+    fn the_system_curl_fetches_and_reports_the_status() {
+        let (address, server) = serve_once(
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+        );
+        assert_eq!(request_release(&address, "1.1.0"), UpdateCheck::NoReleases);
+        let request = server.join().expect("server finished");
+        assert!(request.contains("PortaCap/1.1.0"), "{request}");
+    }
+
+    #[test]
+    fn a_failed_connection_explains_itself() {
+        // Port 1 is reserved and nothing listens on it.
+        let check = request_release("http://127.0.0.1:1/", "1.1.0");
+        let UpdateCheck::Failed(reason) = check else { panic!("{check:?}") };
+        assert!(reason.contains("curl"), "{reason}");
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_curl_is_found_under_the_system_root() {
+        let path = windows_curl_path(Some(r"D:\Windows".into()));
+        assert_eq!(path, PathBuf::from(r"D:\Windows\System32\curl.exe"));
+        let fallback = PathBuf::from(r"C:\Windows\System32\curl.exe");
+        assert_eq!(windows_curl_path(None), fallback);
+        assert_eq!(windows_curl_path(Some("relative".into())), fallback);
+    }
 
     #[test]
     fn versions_parse_with_or_without_a_v() {

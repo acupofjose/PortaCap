@@ -2,9 +2,14 @@
 //! a controller and reaches for the laptop only now and then.
 
 use gpui::{App, KeyBinding, Menu, MenuItem, SystemMenuType, actions};
+use gpui_kit::component::GlobalState;
 
 /// Key context set on the player view; bindings below only fire inside it.
 pub const PLAYER_CONTEXT: &str = "PortaCapPlayer";
+
+/// Whether the app draws its own menu bar in the title bar. macOS has the system's menu bar at
+/// the top of the screen; Windows shows none, so without this the menus could not be reached.
+pub const HAS_WINDOW_MENU_BAR: bool = cfg!(not(target_os = "macos"));
 
 actions!(
     portacap,
@@ -78,69 +83,89 @@ pub fn register(cx: &mut App) {
     cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
 }
 
-/// Fills the macOS menu bar (Windows has none; GPUI keeps the list but shows nothing). Without this the app has no menus at all, and macOS shows
-/// nothing at the top of the screen for it. Shortcut hints next to each item come from
-/// the key bindings above. The first menu's title is the app name macOS shows in bold;
-/// outside an app bundle macOS uses the executable name for that title instead.
+/// Installs the menus. macOS shows them in its menu bar (without this the app has none at
+/// all); elsewhere the title bar draws them from gpui-kit's copy (see
+/// [`HAS_WINDOW_MENU_BAR`]). Call after `gpui_kit::init` and before the window opens. Shortcut
+/// hints next to each item come from the key bindings above.
 pub fn register_menus(cx: &mut App) {
-    cx.set_menus(vec![
-        Menu {
-            name: "PortaCap".into(),
-            disabled: false,
-            items: vec![
-                MenuItem::action("Settings…", ToggleSettings),
-                MenuItem::separator(),
-                MenuItem::os_submenu("Services", SystemMenuType::Services),
-                MenuItem::separator(),
-                MenuItem::action("Quit PortaCap", Quit),
-            ],
-        },
-        Menu {
-            name: "Video".into(),
-            disabled: false,
-            items: vec![
-                MenuItem::action("Next Capture Device", NextDevice),
-                MenuItem::action("Next Video Mode", NextVideoMode),
-                MenuItem::action("Automatic Video Mode", AutomaticVideoMode),
-                MenuItem::separator(),
-                MenuItem::action("Next Scaling Mode", NextScalingMode),
-                MenuItem::action("Next Aspect", NextAspect),
-            ],
-        },
-        Menu {
-            name: "Audio".into(),
-            disabled: false,
-            items: vec![
-                MenuItem::action("Mute / Unmute", ToggleMute),
-                MenuItem::action("Volume Up", VolumeUp),
-                MenuItem::action("Volume Down", VolumeDown),
-                MenuItem::separator(),
-                MenuItem::action("Audio Later", AudioLater),
-                MenuItem::action("Audio Earlier", AudioEarlier),
-                MenuItem::action("Next Audio Input", NextAudioInput),
-            ],
-        },
-        Menu {
-            name: "View".into(),
-            disabled: false,
-            items: vec![
-                MenuItem::action("Full Screen", ToggleFullScreen),
-                MenuItem::action("Stats Overlay", ToggleStats),
-                MenuItem::action("Status Bar", ToggleInfo),
-            ],
-        },
-        Menu {
-            name: "Help".into(),
-            disabled: false,
-            items: vec![
-                MenuItem::action("Report an Issue…", ReportIssue),
-                MenuItem::action("Open Source Licenses", ShowLicenses),
-                MenuItem::separator(),
-                MenuItem::action("Check for Updates…", CheckForUpdates),
-                MenuItem::action("About PortaCap", ShowAbout),
-            ],
-        },
-    ]);
+    cx.set_menus(menus());
+    GlobalState::init(cx);
+    GlobalState::global_mut(cx).set_app_menus(menus().into_iter().map(Menu::owned).collect());
+}
+
+/// Every menu, in menu bar order.
+fn menus() -> Vec<Menu> {
+    vec![application_menu(), video_menu(), audio_menu(), view_menu(), help_menu()]
+}
+
+fn menu(name: &'static str, items: Vec<MenuItem>) -> Menu {
+    Menu { name: name.into(), disabled: false, items }
+}
+
+/// The first menu. Its title is the app name macOS shows in bold; outside an app bundle macOS
+/// uses the executable name for that title instead.
+fn application_menu() -> Menu {
+    let mut items = vec![MenuItem::action("Settings…", ToggleSettings), MenuItem::separator()];
+    // macOS fills the Services submenu itself; other systems have nothing like it.
+    if cfg!(target_os = "macos") {
+        items.push(MenuItem::os_submenu("Services", SystemMenuType::Services));
+        items.push(MenuItem::separator());
+    }
+    items.push(MenuItem::action("Quit PortaCap", Quit));
+    menu("PortaCap", items)
+}
+
+fn video_menu() -> Menu {
+    menu(
+        "Video",
+        vec![
+            MenuItem::action("Next Capture Device", NextDevice),
+            MenuItem::action("Next Video Mode", NextVideoMode),
+            MenuItem::action("Automatic Video Mode", AutomaticVideoMode),
+            MenuItem::separator(),
+            MenuItem::action("Next Scaling Mode", NextScalingMode),
+            MenuItem::action("Next Aspect", NextAspect),
+        ],
+    )
+}
+
+fn audio_menu() -> Menu {
+    menu(
+        "Audio",
+        vec![
+            MenuItem::action("Mute / Unmute", ToggleMute),
+            MenuItem::action("Volume Up", VolumeUp),
+            MenuItem::action("Volume Down", VolumeDown),
+            MenuItem::separator(),
+            MenuItem::action("Audio Later", AudioLater),
+            MenuItem::action("Audio Earlier", AudioEarlier),
+            MenuItem::action("Next Audio Input", NextAudioInput),
+        ],
+    )
+}
+
+fn view_menu() -> Menu {
+    menu(
+        "View",
+        vec![
+            MenuItem::action("Full Screen", ToggleFullScreen),
+            MenuItem::action("Stats Overlay", ToggleStats),
+            MenuItem::action("Status Bar", ToggleInfo),
+        ],
+    )
+}
+
+fn help_menu() -> Menu {
+    menu(
+        "Help",
+        vec![
+            MenuItem::action("Report an Issue…", ReportIssue),
+            MenuItem::action("Open Source Licenses", ShowLicenses),
+            MenuItem::separator(),
+            MenuItem::action("Check for Updates…", CheckForUpdates),
+            MenuItem::action("About PortaCap", ShowAbout),
+        ],
+    )
 }
 
 /// Shortcut list for the settings sheet's Info tab.
@@ -151,10 +176,10 @@ pub const SHORTCUT_HELP: &[(&str, &str)] = &[
     (SETTINGS_HELP, "settings: pick device, mode, audio input"),
     ("S / A", "scaling mode / aspect"),
     ("D", "next capture device"),
-    ("V / ⇧V", "next video mode / automatic mode"),
+    (VIDEO_MODE_HELP, "next video mode / automatic mode"),
     ("M, ↑ ↓", "mute, volume"),
     ("[ ]", "audio earlier / later (A/V sync)"),
-    ("⇧A", "next audio input"),
+    (NEXT_AUDIO_INPUT_HELP, "next audio input"),
     (QUIT_HELP, "quit"),
 ];
 
@@ -164,12 +189,22 @@ const FULL_SCREEN_HELP: &str = "F / ⌃⌘F";
 const SETTINGS_HELP: &str = ",  / ⌘,";
 #[cfg(target_os = "macos")]
 const QUIT_HELP: &str = "⌘Q";
+#[cfg(target_os = "macos")]
+const VIDEO_MODE_HELP: &str = "V / ⇧V";
+/// The next-audio-input shortcut as this system writes it, for help text and messages.
+#[cfg(target_os = "macos")]
+pub const NEXT_AUDIO_INPUT_HELP: &str = "⇧A";
 #[cfg(not(target_os = "macos"))]
 const FULL_SCREEN_HELP: &str = "F / F11";
 #[cfg(not(target_os = "macos"))]
 const SETTINGS_HELP: &str = ",  / Ctrl+,";
 #[cfg(not(target_os = "macos"))]
 const QUIT_HELP: &str = "Ctrl+Q";
+#[cfg(not(target_os = "macos"))]
+const VIDEO_MODE_HELP: &str = "V / Shift+V";
+/// The next-audio-input shortcut as this system writes it, for help text and messages.
+#[cfg(not(target_os = "macos"))]
+pub const NEXT_AUDIO_INPUT_HELP: &str = "Shift+A";
 
 #[cfg(test)]
 mod tests {
@@ -184,6 +219,30 @@ mod tests {
         cx.update(|cx| {
             register(cx);
             register_menus(cx);
+        });
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn shortcut_help_uses_no_mac_key_symbols() {
+        for (keys, meaning) in SHORTCUT_HELP {
+            let has_mac_symbol = keys.chars().any(|key| "⌘⇧⌃⌥".contains(key));
+            assert!(!has_mac_symbol, "{keys}: {meaning}");
+        }
+    }
+
+    #[gpui::test]
+    fn gpui_kit_gets_a_copy_of_the_menus_for_the_window_menu_bar(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            register_menus(cx);
+            let menus = GlobalState::global(cx).app_menus();
+            let names: Vec<&str> = menus.iter().map(|menu| menu.name.as_ref()).collect();
+            assert_eq!(names, ["PortaCap", "Video", "Audio", "View", "Help"]);
+            let has_system_menu = menus
+                .iter()
+                .flat_map(|menu| &menu.items)
+                .any(|item| matches!(item, gpui::OwnedMenuItem::SystemMenu(_)));
+            assert_eq!(has_system_menu, cfg!(target_os = "macos"));
         });
     }
 }

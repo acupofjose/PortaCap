@@ -21,13 +21,3 @@ pub fn microphone_access() -> AccessState {
 pub fn request_camera_and_microphone(on_done: impl FnOnce(bool, bool) + Send + 'static) {
     on_done(true, true);
 }
-
-/// Hides the pointer until the mouse moves. Nothing to do: GPUI's hidden cursor style
-/// already hides it over the window on Windows.
-pub fn hide_pointer_until_mouse_moves() {}
-
-/// USB link speed of a device. Not read on Windows yet; the app then guesses from the mode
-/// list. The real version would walk the device tree (`CM_Get_Parent`) to the USB hub port.
-pub fn read_usb_speed(_location: capture_core::UsbLocation) -> Option<capture_core::UsbSpeed> {
-    None
-}

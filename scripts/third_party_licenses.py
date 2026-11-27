@@ -35,7 +35,9 @@ def load_metadata(target):
         "cargo", "metadata", "--format-version", "1", "--locked",
         "--filter-platform", target,
     ]
-    output = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True)
+    # Cargo writes UTF-8; Python on Windows would otherwise read it in the local code page and
+    # fail on the first character outside it.
+    output = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, encoding="utf-8")
     return json.loads(output.stdout)
 
 
@@ -81,14 +83,19 @@ def main():
     for system, target in TARGETS.items():
         output = RESOURCES / f"third_party_licenses-{system}.tsv"
         text = render(load_metadata(target))
+        # Text mode reads CRLF as LF, so a Windows checkout with core.autocrlf compares equal.
+        current = output.read_text(encoding="utf-8") if output.exists() else ""
+        name = output.relative_to(ROOT).as_posix()
         if is_check:
-            current = output.read_text() if output.exists() else ""
             if current != text:
-                print(f"{output.relative_to(ROOT)} is out of date; run scripts/third_party_licenses.py")
+                print(f"{name} is out of date; run scripts/third_party_licenses.py")
                 is_out_of_date = True
             continue
-        output.write_text(text)
-        print(f"wrote {len(text.splitlines())} libraries to {output.relative_to(ROOT)}")
+        if current == text:
+            print(f"{name} is already current ({len(text.splitlines())} libraries)")
+            continue
+        output.write_text(text, encoding="utf-8", newline="\n")
+        print(f"wrote {len(text.splitlines())} libraries to {name}")
     return 1 if is_out_of_date else 0
 
 

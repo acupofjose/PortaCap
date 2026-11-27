@@ -1,21 +1,23 @@
 //! The window chrome around the picture: the title bar, the status bar and the settings sheet.
 //!
 //! Kept apart from `player_view.rs` so that file stays about capture and the picture. The
-//! title bar replaces macOS's own (the window uses a transparent title area), and is left out
-//! in full screen, where macOS hides the title area anyway. The settings sheet is drawn here
-//! too, over everything under the title bar.
+//! title bar replaces the system's own (the window uses a transparent title area), and is left
+//! out in full screen. Where the system shows no menu bar (Windows), the title bar holds the
+//! menus, and the settings sheet offers what only a menu would otherwise reach in full screen.
+//! The settings sheet is drawn here too, over everything under the title bar.
 
 use capture_core::{NegotiationOutcome, SignalReport};
 use std::time::Duration;
 
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, FontWeight, IntoElement, MouseButton,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, IntoElement, MouseButton,
     MouseDownEvent, SharedString, Window, div, prelude::*, px,
 };
 use gpui_kit::base::motion::{Presence, Transition};
 use gpui_kit::component::{
-    ActiveTheme, IconName, Selectable, Sizable, TITLE_BAR_HEIGHT, TitleBar,
+    ActiveTheme, IconName, Selectable, Sizable, TITLE_BAR_HEIGHT, TitleBar, WindowExt,
     button::{Button, ButtonVariants},
+    menu::AppMenuBar,
     status_bar::StatusBar,
 };
 
@@ -30,6 +32,14 @@ const STATUS_BAR_HEIGHT: f32 = 28.0;
 const SHEET_SLIDE_DURATION: Duration = Duration::from_millis(200);
 /// How dark the backdrop behind the open settings sheet is (0 clear, 1 black).
 const BACKDROP_OPACITY: f32 = 0.35;
+
+/// A row for controls placed in the title bar. Outside macOS the whole bar is a window drag
+/// area, and Windows takes a press on it as the start of a window move, so the controls must
+/// block that area to be clickable. On macOS a pressed button already keeps the window still.
+fn title_bar_controls() -> Div {
+    let controls = div().flex().items_center();
+    if cfg!(target_os = "macos") { controls } else { controls.occlude() }
+}
 
 impl PlayerView {
     /// Height the title bar and status bar take from the window right now.
@@ -157,12 +167,49 @@ impl PlayerView {
         content
     }
 
-    /// The title bar: app name on the left, status bar and settings buttons on the right.
-    /// `None` in full screen.
+    /// The title bar: the menus (or, where the system shows them itself, the app name) on the
+    /// left, status bar and settings buttons on the right. `None` in full screen.
     pub(super) fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if window.is_fullscreen() {
             return None;
         }
+        let start = match &self.menu_bar {
+            Some(menu_bar) => Self::window_menu(menu_bar, cx).into_any_element(),
+            None => div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("PortaCap")
+                .into_any_element(),
+        };
+        let content = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .justify_between()
+            .pr_2()
+            .child(start)
+            .child(self.title_bar_buttons(cx));
+        Some(TitleBar::new().child(content).into_any_element())
+    }
+
+    /// The menu bar drawn in the title bar.
+    fn window_menu(menu_bar: &Entity<AppMenuBar>, cx: &mut Context<Self>) -> Div {
+        let menus = title_bar_controls()
+            .min_w_0()
+            // A menu sends its action to whatever has focus when it opens. With the focus
+            // somewhere outside the player, the player's actions would be lost.
+            .capture_any_mouse_down(cx.listener(|view, _: &MouseDownEvent, window, cx| {
+                view.focus_player_if_outside(window, cx);
+            }))
+            .child(menu_bar.clone());
+        #[cfg(test)]
+        let menus = menus.debug_selector(|| "window-menu".to_string());
+        menus
+    }
+
+    /// The status bar and settings buttons at the right end of the title bar.
+    fn title_bar_buttons(&self, cx: &mut Context<Self>) -> Div {
         let status_bar_button = Button::new("title-status-bar")
             .ghost()
             .xsmall()
@@ -183,15 +230,27 @@ impl PlayerView {
                 view.set_settings_open(!view.is_settings_open);
                 cx.notify();
             }));
-        let content = div()
-            .flex()
-            .flex_1()
-            .items_center()
-            .justify_between()
-            .pr_2()
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("PortaCap"))
-            .child(div().flex().gap_1().child(status_bar_button).child(settings_button));
-        Some(TitleBar::new().child(content).into_any_element())
+        let buttons = title_bar_controls().gap_1().child(status_bar_button).child(settings_button);
+        #[cfg(test)]
+        let buttons = buttons.debug_selector(|| "title-bar-buttons".to_string());
+        buttons
+    }
+
+    /// Gives the player the keyboard focus if it is on nothing the player contains. An open
+    /// dialog keeps its focus.
+    fn focus_player_if_outside(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.has_active_dialog(cx) && !self.focus_handle.contains_focused(window, cx) {
+            self.focus_handle.focus(window, cx);
+        }
+    }
+
+    /// Closes any open window menu and returns the focus to the player. Needed before the title
+    /// bar goes away: an open menu would keep the focus while no longer drawn, and the keyboard
+    /// shortcuts would stop working.
+    pub(super) fn close_window_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu_bar) = &self.menu_bar else { return };
+        menu_bar.update(cx, AppMenuBar::reload);
+        self.focus_handle.focus(window, cx);
     }
 
     /// The status bar: device and mode on the left, warnings in the middle, picture and
@@ -268,3 +327,6 @@ impl PlayerView {
         active.audio.problem.clone()
     }
 }
+
+#[cfg(all(test, not(target_os = "macos")))]
+mod window_menu_tests;

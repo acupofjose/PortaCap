@@ -1,6 +1,6 @@
 [package]
 name = "audio-passthrough"
-description = "Plays the capture card's audio on the Mac's output with low, steady latency."
+description = "Plays the capture card's audio on the computer's output with low, steady latency."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

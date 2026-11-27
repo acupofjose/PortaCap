@@ -8,6 +8,7 @@
 pub mod cadence;
 pub mod capture_request;
 pub mod captured_frame;
+pub mod colour_range;
 pub mod delivery;
 pub mod device;
 pub mod error;
@@ -25,6 +26,7 @@ pub mod video_mode;
 pub use cadence::{CadenceSnapshot, CadenceTracker, FrameSample, monotonic_micros};
 pub use capture_request::{AccessState, CaptureRequest, StartReport};
 pub use captured_frame::{CaptureSinks, CapturedFrame, WakeUi};
+pub use colour_range::ColourRange;
 pub use delivery::delivery_shortfall;
 pub use device::{CaptureDevice, UsbIds, device_to_start};
 pub use error::CaptureError;

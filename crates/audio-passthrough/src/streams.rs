@@ -14,7 +14,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 use crate::control::PassthroughControl;
 use crate::error::AudioError;
 
-/// Frames per callback we ask CoreAudio for: 256 at 48 kHz is 5.3 ms.
+/// Frames per callback we ask the system for: 256 at 48 kHz is 5.3 ms.
 /// cpal's default buffer "may be surprisingly large", so we always ask.
 const PREFERRED_CALLBACK_FRAMES: u32 = 256;
 /// Ring capacity: half a second, far more than we ever aim to hold.
@@ -26,7 +26,7 @@ const TONE_CHUNK_INTERVAL: Duration = Duration::from_millis(5);
 /// Where audio comes from.
 #[derive(Debug, Clone)]
 pub enum AudioSource {
-    /// A real input device, by its CoreAudio name.
+    /// A real input device, by the name the system gives it.
     Device {
         /// Name as listed by [`input_device_names`].
         name: String,
@@ -62,7 +62,7 @@ impl Drop for AudioPassthrough {
     }
 }
 
-/// Names of every audio input CoreAudio knows about.
+/// Names of every audio input the system knows about.
 pub fn input_device_names() -> Vec<String> {
     let host = cpal::default_host();
     let Ok(devices) = host.input_devices() else { return Vec::new() };

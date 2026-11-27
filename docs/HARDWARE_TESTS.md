@@ -28,6 +28,22 @@ Each run uses its own settings file (`target/hwtest/settings-<step>.json`), so a
 or scaling never leaks between steps. Try the script without hardware:
 `HWTEST_FAKE=normal scripts/hwtest.sh baseline`.
 
+## On Windows
+
+`scripts\hwtest.ps1` takes the same steps and uses the same checker. Run it from the repository
+folder; it needs Python 3.10 or newer. Quit the app with Ctrl+Q or by closing the window.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\hwtest.ps1 list
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\hwtest.ps1 baseline
+```
+
+The `tcc` step tests macOS permission prompts and is not available. `presentation` was written
+for a ProMotion display; on Windows, run it on the display you play on.
+
 ## What the app logs
 
 Lines of the form `INFO hwtest event="..." key=value`. Turn on the periodic stats line with

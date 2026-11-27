@@ -3,14 +3,16 @@
 
 The app logs lines like:
     2026-11-22T18:50:28.348448Z  INFO hwtest event="signal" presence="live"
-`scripts/hwtest.sh` records them while a person does the steps in docs/HARDWARE_TESTS.md,
-then runs this file to say what passed. Python 3 standard library only.
+`scripts/hwtest.sh` (macOS) or `scripts/hwtest.ps1` (Windows) records them while a person does
+the steps in docs/HARDWARE_TESTS.md, then runs this file to say what passed. Instructions use
+the wording of the system this runs on. Python 3.10 or newer, standard library only.
 
     check.py list                    steps and what each asks you to do
     check.py instructions <step>     the steps to perform
     check.py check <step> <logfile>  PASS/FAIL per rule; exit code 1 on any FAIL
 """
 
+import codecs
 import re
 import statistics
 import sys
@@ -19,6 +21,15 @@ from datetime import datetime
 LINE = re.compile(r"^(?P<time>\d{4}-\d\d-\d\dT[\d:.]+Z)\s+INFO\s+hwtest\s+(?P<rest>.*)$")
 FIELD = re.compile(r'(\w+)=("(?:[^"\\]|\\.)*"|\w+\("(?:[^"\\]|\\.)*"\)|\[[^\]]*\]|\S+)')
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def read_log(path):
+    """The text of a log file. The app writes UTF-8; Windows PowerShell's own redirection
+    (`>`, `Tee-Object`) rewrites it as UTF-16 with a byte order mark, so that is read too."""
+    with open(path, "rb") as log:
+        data = log.read()
+    is_utf16 = data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE))
+    return data.decode("utf-16" if is_utf16 else "utf-8-sig", errors="replace")
 
 
 def parse_log(text):
@@ -37,7 +48,10 @@ def parse_log(text):
 
 
 def unquote(value):
-    inner = re.fullmatch(r'\w+\("(.*)"\)', value)  # Some("x") -> x
+    wrapped = re.fullmatch(r"Some\((.*)\)", value)  # Some(High) -> High, Some("x") -> x
+    if wrapped:
+        return unquote(wrapped.group(1))
+    inner = re.fullmatch(r'\w+\("(.*)"\)', value)  # Name("x") -> x
     if inner:
         return inner.group(1)
     if len(value) >= 2 and value[0] == value[-1] == '"':
@@ -220,12 +234,18 @@ def check_drift(events):
     ]
 
 
-def check_usb2(events):
+def check_usb2(events, platform=None):
     started = of_kind(events, "capture_started")
     speed = started[-1].get("usb_speed") if started else None
+    if speed == "None" and (platform or sys.platform) == "win32":
+        # Where Windows gives no link speed, the app guesses from the mode list, and the log
+        # does not show the guess.
+        speed_rule = rule("INFO (judge yourself): link speed not read; is the USB 2 warning shown?", True, "usb_speed=None")
+    else:
+        speed_rule = rule("link reported as USB 2 or slower", speed in ("High", "Full", "Low"), f"usb_speed={speed}")
     return [
         rule("capture started", bool(started)),
-        rule("link reported as USB 2 or slower", speed in ("High", "Full", "Low"), f"usb_speed={speed}"),
+        speed_rule,
         rule("INFO (judge yourself): mode chosen", True, started[-1].get("mode", "") if started else ""),
     ]
 
@@ -302,79 +322,112 @@ def check_presentation(events):
 STEPS = {
     "baseline": (
         "Plain run with the stick",
-        "Start the app, watch the picture and listen for 30 seconds. Do not touch anything. Quit with Cmd-Q.",
+        "Start the app, watch the picture and listen for 30 seconds. Do not touch anything. Quit with {quit}.",
         check_baseline,
     ),
     "hotplug": (
         "Unplug and replug the stick (M1, M2)",
-        "Wait for the picture. Unplug the stick's USB cable. Wait 5 seconds. Plug it back in the same port. Wait for the picture. Quit with Cmd-Q.",
+        "Wait for the picture. Unplug the stick's USB cable. Wait 5 seconds. Plug it back in the same port. Wait for the picture. Quit with {quit}.",
         check_hotplug,
     ),
     "signal": (
         "Lose and regain the HDMI signal (M4 help screen)",
-        "Wait for the picture. Unplug the HDMI cable from the console side (or turn the console off) for 10 seconds, note whether the help text appears, then restore it. Quit with Cmd-Q.",
+        "Wait for the picture. Unplug the HDMI cable from the console side (or turn the console off) for 10 seconds, note whether the help text appears, then restore it. Quit with {quit}.",
         check_signal,
     ),
     "fullscreen": (
         "Full screen and pointer hide (M4)",
-        "Press F. Leave the mouse completely still for 5 seconds. Move the mouse. Press Esc. Quit with Cmd-Q.",
+        "Press F. Leave the mouse completely still for 5 seconds. Move the mouse. Press Esc. Quit with {quit}.",
         check_fullscreen,
     ),
     "drift": (
         "Ten-minute audio and video stability (M3)",
-        "Start the step and leave the app untouched for at least 10 minutes with the console playing sound. Quit with Cmd-Q.",
+        "Start the step and leave the app untouched for at least 10 minutes with the console playing sound. Quit with {quit}.",
         check_drift,
     ),
     "usb2": (
         "USB 2 link detection (M5)",
-        "Plug the stick into a USB 2 port or a USB 2 hub. Wait for the picture and for any USB 2 warning in the status bar (press I if it is hidden). Quit with Cmd-Q.",
+        "Plug the stick into a USB 2 port or a USB 2 hub. Wait for the picture and for any USB 2 warning in the status bar (press I if it is hidden). Quit with {quit}.",
         check_usb2,
     ),
     "av_sync": (
         "Audio/video sync keys (M3)",
-        "With a game or test video that shows a clap or beep: press ] three times, then [ six times, then ] three times. Note which offset looks best. Quit with Cmd-Q.",
+        "With a game or test video that shows a clap or beep: press ] three times, then [ six times, then ] three times. Note which offset looks best. Quit with {quit}.",
         check_av_sync,
     ),
     "scaling": (
         "All scaling modes and aspects (M4)",
-        "Press S five times (watch each mode; judge whether Integer looks crisp) and A three times. Quit with Cmd-Q.",
+        "Press S five times (watch each mode; judge whether Integer looks crisp) and A three times. Quit with {quit}.",
         check_scaling,
     ),
     "mode_lock": (
         "Lock and release a video mode (M2)",
-        "Press V three times (each press restarts capture in the next mode). Then press Shift-V. Quit with Cmd-Q.",
+        "Press V three times (each press restarts capture in the next mode). Then press Shift-V. Quit with {quit}.",
         check_mode_lock,
     ),
     "ms2109": (
         "MS2109 audio descriptor fix (M3; needs an MS2109 stick)",
-        "Plug in the MS2109 stick only. Start the app and check there is sound. Quit with Cmd-Q.",
+        "Plug in the MS2109 stick only. Start the app and check there is sound. Quit with {quit}.",
         check_ms2109,
     ),
     "tcc": (
         "Bundle and permission prompts (M6)",
-        "The script resets PortaCap's camera and microphone permission, then opens the signed app. Answer both prompts with Allow. Quit with Cmd-Q.",
+        "The script resets PortaCap's camera and microphone permission, then opens the signed app. Answer both prompts with Allow. Quit with {quit}.",
         check_tcc,
     ),
     "presentation": (
         "Frame presentation on a 120 Hz screen (spec open question)",
-        "Run on the MacBook's built-in ProMotion display with the stick at 60 fps for 2 minutes. Do not touch anything. Quit with Cmd-Q.",
+        "Run on the MacBook's built-in ProMotion display with the stick at 60 fps for 2 minutes. Do not touch anything. Quit with {quit}.",
         check_presentation,
     ),
 }
 
 
+# Steps that test something only macOS has.
+MACOS_ONLY = {"tcc"}
+
+# Wording for Windows, where the shared instructions name Mac hardware.
+WINDOWS_INSTRUCTIONS = {
+    "presentation": "Set a screen to 120 Hz or more (Settings > System > Display > Advanced display), put the window on it, and run the stick at 60 fps for 2 minutes. Do not touch anything. Quit with {quit}.",
+}
+
+
+def is_available(step, platform):
+    return not (platform == "win32" and step in MACOS_ONLY)
+
+
+def instructions_for(step, platform):
+    """What the person has to do for `step` on `platform` (a `sys.platform` value)."""
+    instructions = STEPS[step][1]
+    if platform == "win32":
+        instructions = WINDOWS_INSTRUCTIONS.get(step, instructions)
+    return instructions.replace("{quit}", "Ctrl+Q" if platform == "win32" else "Cmd-Q")
+
+
+def step_list(platform):
+    """One line per step: name and title."""
+    return [
+        f"{name:14} {title}" + ("" if is_available(name, platform) else " (macOS only)")
+        for name, (title, _, _) in STEPS.items()
+    ]
+
+
 def main(argv):
+    # A Windows console or pipe may be unable to show some character of a device name.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     if len(argv) >= 2 and argv[1] == "list":
-        for name, (title, _, _) in STEPS.items():
-            print(f"{name:14} {title}")
+        print("\n".join(step_list(sys.platform)))
         return 0
     if len(argv) == 3 and argv[1] == "instructions" and argv[2] in STEPS:
-        title, instructions, _ = STEPS[argv[2]]
-        print(f"{title}\n\n{instructions}")
+        step = argv[2]
+        if not is_available(step, sys.platform):
+            print(f"step {step} tests something only macOS has; on Windows see docs/WINDOWS_TESTS.md", file=sys.stderr)
+            return 2
+        print(f"{STEPS[step][0]}\n\n{instructions_for(step, sys.platform)}")
         return 0
     if len(argv) == 4 and argv[1] == "check" and argv[2] in STEPS:
-        with open(argv[3], encoding="utf-8", errors="replace") as log:
-            events = parse_log(log.read())
+        events = parse_log(read_log(argv[3]))
         print(f"step {argv[2]}: {len(events)} hwtest events in {argv[3]}")
         failed = 0
         for name, ok, detail in STEPS[argv[2]][2](events):

@@ -66,11 +66,11 @@ jobs:
           cargo build --release -p portacap-app
           packaging/macos/bundle.sh target/release/portacap dist
 
-  # The Windows port (D-018): Media Foundation capture, video drawn as images. It has not
-  # been tried on real Windows hardware yet (docs/WINDOWS_TESTS.md), so the binary is for
-  # testing, not users.
+  # The Windows port (D-018): Media Foundation capture, DirectX video surface. What has been
+  # tried on real hardware is recorded in docs/STATUS.md. The zip is unsigned: no certificate
+  # is configured here (see packaging/windows/bundle.ps1).
   windows-app:
-    name: App (Windows, untested port)
+    name: App (Windows, x64)
     runs-on: windows-latest
     needs: portable-crates
     steps:
@@ -81,16 +81,27 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
+      # The same two checks as on Linux, here with Windows line endings, text encoding and
+      # wording.
+      - name: Open source licence list is current
+        run: python scripts/third_party_licenses.py --check
+      - name: Hardware-test log checker
+        run: python -m unittest discover tools/hwtest
+      - name: Hardware-test script starts (Windows PowerShell)
+        shell: powershell
+        run: .\scripts\hwtest.ps1 list
       - name: Lint (whole workspace)
         run: cargo clippy --workspace --all-targets -- -D warnings
       # One test at a time, output shown: a native crash (access violation) kills the whole
       # test program, and this way the last name printed is the test that crashed.
       - name: Test (whole workspace)
         run: cargo test --workspace -- --test-threads=1 --nocapture
-      - name: Build
-        run: cargo build --release -p portacap-app
+      - name: Build and pack (unsigned)
+        shell: powershell
+        run: .\packaging\windows\bundle.ps1
       - name: Upload app
         uses: actions/upload-artifact@v4
         with:
-          name: PortaCap-windows-x64-untested
-          path: target/release/portacap.exe
+          name: PortaCap-windows-x64
+          path: dist/PortaCap-*-windows-x64.zip
+          if-no-files-found: error

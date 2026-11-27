@@ -1,4 +1,4 @@
-//! Help screens shown when there is no picture.
+//! Wording of the help screens and notices, using each system's own names for things.
 
 /// Shown when frames are black or missing.
 pub const NO_PICTURE_TITLE: &str = "No picture from the console";
@@ -11,8 +11,26 @@ pub const NO_PICTURE_STEPS: &[&str] = &[
     "PS4: Settings > System > turn off \"Enable HDCP\".",
     "Switch / Switch 2: HDCP is off for games. Use the dock's HDMI. Leave video apps, or restart.",
     "Xbox: HDCP turns off for games by itself. Leave streaming apps if the screen stays black.",
-    "Plug the capture stick straight into a USB-C/Thunderbolt port, not a hub.",
+    USB_PORT_STEP,
 ];
+
+/// Which port to use; the last of the no-picture steps.
+#[cfg(target_os = "macos")]
+const USB_PORT_STEP: &str =
+    "Plug the capture stick straight into a USB-C/Thunderbolt port, not a hub.";
+/// Which port to use; the last of the no-picture steps.
+#[cfg(not(target_os = "macos"))]
+const USB_PORT_STEP: &str =
+    "Plug the capture stick straight into a USB 3 port on the computer, not a hub.";
+
+/// What PortaCap is, for the About window.
+#[cfg(target_os = "macos")]
+pub const ABOUT_DESCRIPTION: &str =
+    "Plays a game console on your Mac through a USB HDMI capture device.";
+/// What PortaCap is, for the About window.
+#[cfg(not(target_os = "macos"))]
+pub const ABOUT_DESCRIPTION: &str =
+    "Plays a game console on your PC through a USB HDMI capture device.";
 
 /// Shown when the device looks like it sits on a USB 2 link.
 pub const USB2_WARNING: &str = "This device seems to be on a USB 2 link: raw 1080p60 does not fit, \

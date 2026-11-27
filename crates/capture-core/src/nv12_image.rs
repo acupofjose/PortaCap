@@ -1,28 +1,22 @@
-//! A captured NV12 picture held in ordinary memory, and its conversion to BGRA.
+//! A captured NV12 picture held in ordinary memory.
 //!
-//! On macOS frames stay in GPU-ready `CVPixelBuffer`s and are never copied. Where GPUI has no
-//! NV12 video surface (Windows, for now), a frame is drawn as an image instead: GPUI images
-//! are BGRA, so the frame is converted on the CPU. That is a full copy per frame, about 8 MB
-//! for 1080p, which is acceptable at 60 fps and the reason a GPU path is planned (D-018).
+//! On macOS frames stay in GPU-ready `CVPixelBuffer`s and are never copied. Where a capture
+//! API hands out frames in ordinary memory (Windows), each frame is copied once into this
+//! type, and the app's video surface uploads its two planes to the graphics card, which turns
+//! them into RGB while drawing (D-018).
+//!
+//! The picture keeps the sample values the device or decoder produced, in either
+//! [`ColourRange`]; the video surface stretches video range to full.
 
 use std::sync::Arc;
 
-use crate::{FourCc, LumaPlane, LumaSummary};
+use crate::{ColourRange, FourCc, LumaPlane, LumaSummary};
 
 /// Summary used for a frame whose bytes cannot be read: treat it as a picture that changed,
 /// so a broken frame never reads as "no picture".
 const UNREADABLE_FRAME: LumaSummary = LumaSummary { is_blank: false, fingerprint: 0 };
 
-/// Fixed-point (16 fractional bits) BT.601 full-range coefficients. They match GPUI's Metal
-/// video shader, so a picture looks the same on every platform.
-const CR_TO_RED: i32 = 91_881; // 1.4020
-const CB_TO_GREEN: i32 = 22_551; // 0.3441
-const CR_TO_GREEN: i32 = 46_799; // 0.7141
-const CB_TO_BLUE: i32 = 116_130; // 1.7720
-/// Adds one half before the shift, so results round instead of truncating.
-const ROUNDING: i32 = 1 << 15;
-
-/// An NV12 full-range picture with tightly packed planes: `width * height` luma bytes, then
+/// An NV12 picture with tightly packed planes: `width * height` luma bytes, then
 /// `width * height / 2` bytes of interleaved Cb, Cr pairs. Cloning only bumps a reference
 /// count, so the UI and the capture thread can share it.
 #[derive(Clone)]
@@ -30,6 +24,7 @@ pub struct Nv12Image {
     width: usize,
     height: usize,
     bytes: Arc<[u8]>,
+    colour_range: ColourRange,
 }
 
 impl Nv12Image {
@@ -38,14 +33,22 @@ impl Nv12Image {
         width * height + width * height.div_ceil(2)
     }
 
-    /// Wraps `bytes` laid out as described on the type. Returns `None` when the size is odd
-    /// (NV12 needs even sizes) or `bytes` has the wrong length.
+    /// Wraps `bytes` laid out as described on the type, as a full-range picture (see
+    /// [`Self::with_colour_range`]). Returns `None` when the size is odd (NV12 needs even
+    /// sizes) or `bytes` has the wrong length.
     pub fn new(width: usize, height: usize, bytes: Arc<[u8]>) -> Option<Self> {
         let is_even = width.is_multiple_of(2) && height.is_multiple_of(2);
         if !is_even || width == 0 || bytes.len() != Self::byte_length(width, height) {
             return None;
         }
-        Some(Self { width, height, bytes })
+        Some(Self { width, height, bytes, colour_range: ColourRange::Full })
+    }
+
+    /// States which range the picture's samples use. The bytes stay as they are.
+    #[must_use]
+    pub fn with_colour_range(mut self, colour_range: ColourRange) -> Self {
+        self.colour_range = colour_range;
+        self
     }
 
     /// Copies a picture out of a capture buffer whose rows are `pitch` bytes apart (padding
@@ -86,9 +89,20 @@ impl Nv12Image {
         self.height
     }
 
-    /// Always NV12 full range; matches `CVPixelBuffer::pixel_format` on macOS.
+    /// Which range the picture's samples use.
+    pub fn colour_range(&self) -> ColourRange {
+        self.colour_range
+    }
+
+    /// Both planes in one buffer, luma first. A new reference to the picture's own memory,
+    /// for handing to a renderer without copying.
+    pub fn shared_bytes(&self) -> Arc<[u8]> {
+        Arc::clone(&self.bytes)
+    }
+
+    /// `420f` or `420v` by colour range; matches `CVPixelBuffer::pixel_format` on macOS.
     pub fn pixel_format(&self) -> FourCc {
-        FourCc::NV12_FULL_RANGE
+        self.colour_range.pixel_format()
     }
 
     /// Luma plane bytes.
@@ -103,25 +117,9 @@ impl Nv12Image {
 
     /// Whether the picture is black, and its change fingerprint (see [`LumaPlane`]).
     pub fn luma_summary(&self) -> LumaSummary {
+        let black_limit = self.colour_range.blank_luma_max();
         LumaPlane::new(self.luma(), self.width, self.height, self.width, 1)
-            .map_or(UNREADABLE_FRAME, |plane| plane.summarise())
-    }
-
-    /// Converts to BGRA, 4 bytes per pixel, row after row, alpha opaque. `output` is
-    /// cleared and refilled, so a caller can reuse one buffer for every frame.
-    pub fn write_bgra(&self, output: &mut Vec<u8>) {
-        output.clear();
-        output.resize(self.width * self.height * 4, 0);
-        let chroma = self.chroma();
-        for (row, (luma_row, bgra_row)) in self
-            .luma()
-            .chunks_exact(self.width)
-            .zip(output.chunks_exact_mut(self.width * 4))
-            .enumerate()
-        {
-            let chroma_row = &chroma[(row / 2) * self.width..][..self.width];
-            convert_row(luma_row, chroma_row, bgra_row);
-        }
+            .map_or(UNREADABLE_FRAME, |plane| plane.with_blank_luma_max(black_limit).summarise())
     }
 }
 
@@ -135,30 +133,6 @@ impl std::fmt::Debug for Nv12Image {
     }
 }
 
-/// Converts one row. `chroma_row` holds one Cb, Cr pair per two pixels.
-fn convert_row(luma_row: &[u8], chroma_row: &[u8], bgra_row: &mut [u8]) {
-    let (luma_pairs, _) = luma_row.as_chunks::<2>();
-    let (chroma_pairs, _) = chroma_row.as_chunks::<2>();
-    let (output_pairs, _) = bgra_row.as_chunks_mut::<8>();
-    for ((lumas, output), [cb, cr]) in luma_pairs.iter().zip(output_pairs).zip(chroma_pairs) {
-        let blue_difference = i32::from(*cb) - 128;
-        let red_difference = i32::from(*cr) - 128;
-        let (pixels, _) = output.as_chunks_mut::<4>();
-        for (luma, pixel) in lumas.iter().zip(pixels) {
-            let luma = i32::from(*luma) << 16;
-            let red = luma + CR_TO_RED * red_difference;
-            let green = luma - CB_TO_GREEN * blue_difference - CR_TO_GREEN * red_difference;
-            let blue = luma + CB_TO_BLUE * blue_difference;
-            *pixel = [to_byte(blue), to_byte(green), to_byte(red), u8::MAX];
-        }
-    }
-}
-
-/// Rounds a 16.16 fixed-point value and clamps it to 0..=255.
-fn to_byte(value: i32) -> u8 {
-    ((value + ROUNDING) >> 16).clamp(0, 255) as u8
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,40 +143,19 @@ mod tests {
         Nv12Image::new(2, 2, bytes).expect("valid 2×2 picture")
     }
 
-    fn first_pixel(image: &Nv12Image) -> [u8; 4] {
-        let mut output = Vec::new();
-        image.write_bgra(&mut output);
-        assert_eq!(output.len(), 16);
-        [output[0], output[1], output[2], output[3]]
+    #[test]
+    fn the_pixel_format_names_the_range() {
+        let full = solid(0, 128, 128);
+        assert_eq!(full.pixel_format(), FourCc::NV12_FULL_RANGE);
+        let video = full.with_colour_range(ColourRange::Video);
+        assert_eq!(video.pixel_format(), FourCc::NV12_VIDEO_RANGE);
     }
 
     #[test]
-    fn grey_stays_grey() {
-        assert_eq!(first_pixel(&solid(0, 128, 128)), [0, 0, 0, 255]);
-        assert_eq!(first_pixel(&solid(128, 128, 128)), [128, 128, 128, 255]);
-        assert_eq!(first_pixel(&solid(255, 128, 128)), [255, 255, 255, 255]);
-    }
-
-    #[test]
-    fn colours_match_the_metal_shader() {
-        // Full-range BT.601 red is Y 76, Cb 85, Cr 255; the shader gives about (254, 0, 0).
-        let [blue, green, red, _] = first_pixel(&solid(76, 85, 255));
-        assert!(red >= 250 && green <= 2 && blue <= 2, "{red} {green} {blue}");
-        // Blue: Y 29, Cb 255, Cr 107.
-        let [blue, green, red, _] = first_pixel(&solid(29, 255, 107));
-        assert!(blue >= 250 && green <= 2 && red <= 2, "{red} {green} {blue}");
-    }
-
-    #[test]
-    fn chroma_is_shared_by_each_two_by_two_block() {
-        // 4×2: left block red, right block blue.
-        let bytes: Arc<[u8]> = vec![76, 76, 29, 29, 76, 76, 29, 29, 85, 255, 255, 107].into();
-        let image = Nv12Image::new(4, 2, bytes).expect("valid 4×2 picture");
-        let mut output = Vec::new();
-        image.write_bgra(&mut output);
-        let pixel = |x: usize, y: usize| &output[(y * 4 + x) * 4..][..4];
-        assert!(pixel(1, 1)[2] >= 250, "bottom-right of the red block");
-        assert!(pixel(2, 0)[0] >= 250, "top-left of the blue block");
+    fn video_range_black_has_the_same_margin_as_full_range() {
+        let noisy_black = solid(30, 128, 128);
+        assert!(!noisy_black.luma_summary().is_blank);
+        assert!(noisy_black.with_colour_range(ColourRange::Video).luma_summary().is_blank);
     }
 
     #[test]
@@ -220,6 +173,14 @@ mod tests {
         assert_eq!(image.chroma(), &[5, 6]);
         assert!(Nv12Image::copy_from_strided(2, 2, 4, 4, &source[..18]).is_none());
         assert!(Nv12Image::copy_from_strided(2, 2, 1, 4, &source).is_none());
+    }
+
+    #[test]
+    fn shared_bytes_are_the_picture_itself() {
+        let picture = solid(7, 128, 129);
+        let bytes = picture.shared_bytes();
+        assert_eq!(&bytes[..], [7, 7, 7, 7, 128, 129]);
+        assert!(std::ptr::eq(bytes.as_ptr(), picture.luma().as_ptr()));
     }
 
     #[test]

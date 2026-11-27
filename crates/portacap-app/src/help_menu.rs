@@ -14,6 +14,7 @@ use gpui_kit::component::{
 
 use crate::actions::{CheckForUpdates, ReportIssue, ShowAbout, ShowLicenses};
 use crate::build_info;
+use crate::help_text;
 use crate::platform;
 use crate::update_check::{self, UpdateCheck};
 
@@ -97,7 +98,7 @@ fn show_about(cx: &mut App) {
     let summary = build_info::summary(&platform::system_description());
     in_main_window(cx, move |window, cx| {
         let lines: Vec<String> = std::iter::once(format!("PortaCap {}", build_info::VERSION))
-            .chain(["Plays a game console on your Mac through a USB HDMI capture device.".into()])
+            .chain([help_text::ABOUT_DESCRIPTION.into()])
             .chain(summary.lines().skip(1).map(str::to_string))
             .chain([format!("Free software under {}.", build_info::LICENSE)])
             .collect();

@@ -1,6 +1,6 @@
 [package]
 name = "portacap-app"
-description = "PortaCap: play a game console on your Mac through a USB HDMI capture device."
+description = "PortaCap: play a game console on your computer through a USB HDMI capture device."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,12 @@ publish.workspace = true
 [[bin]]
 name = "portacap"
 path = "src/main.rs"
+
+# Used by build.rs for the Windows icon and version information. Listed for every system
+# because build dependencies belong to the computer that builds, and the Windows app can be
+# cross-compiled from a Mac.
+[build-dependencies]
+embed-resource.workspace = true
 
 [dependencies]
 capture-core.workspace = true
@@ -23,7 +29,7 @@ anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
-# The app runs on macOS and (fake device only, for now) Windows; see D-018.
+# The app runs on macOS and Windows; see D-018.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 audio-passthrough.workspace = true
 gpui.workspace = true
@@ -37,7 +43,6 @@ objc2-core-foundation.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 capture-windows.workspace = true
-image.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

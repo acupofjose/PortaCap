@@ -1,9 +1,9 @@
 //! How fast a USB capture device is connected, and how to find it again.
 //!
-//! The speed itself is read from the system by the macOS crate; this file holds the
+//! The speed itself is read from the system by the capture crates; this file holds the
 //! parts that need no operating system, so they are tested everywhere.
 
-/// USB link speed class, as macOS reports it (`kUSBDeviceSpeed*`).
+/// USB link speed class, numbered as macOS reports it (`kUSBDeviceSpeed*`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UsbSpeed {
     /// 1.5 Mb/s.
@@ -30,6 +30,25 @@ impl UsbSpeed {
             4 | 5 => Some(Self::SuperPlus),
             _ => None,
         }
+    }
+
+    /// Reads what a Windows USB hub says about one of its ports: `speed_code` is its
+    /// `USB_DEVICE_SPEED` number and `link_flags` its
+    /// `USB_NODE_CONNECTION_INFORMATION_EX_V2_FLAGS` (zero if the hub does not answer that
+    /// question). The flags win, because the number says "high speed" for many SuperSpeed
+    /// devices. Returns `None` for numbers this code does not know. See
+    /// <https://learn.microsoft.com/windows/win32/api/usbioctl/ns-usbioctl-usb_node_connection_information_ex_v2_flags>.
+    pub fn from_hub_report(speed_code: u8, link_flags: u32) -> Option<Self> {
+        const OPERATING_AT_SUPER_SPEED_OR_HIGHER: u32 = 1 << 0;
+        const OPERATING_AT_SUPER_SPEED_PLUS_OR_HIGHER: u32 = 1 << 2;
+        if link_flags & OPERATING_AT_SUPER_SPEED_PLUS_OR_HIGHER != 0 {
+            return Some(Self::SuperPlus);
+        }
+        if link_flags & OPERATING_AT_SUPER_SPEED_OR_HIGHER != 0 {
+            return Some(Self::Super);
+        }
+        // `USB_DEVICE_SPEED` uses the same numbers as the macOS registry for these four.
+        Self::from_registry_code(i64::from(speed_code)).filter(|speed| *speed != Self::SuperPlus)
     }
 
     /// True when the link is USB 2 or slower, too slow for raw 1080p60.
@@ -106,6 +125,17 @@ mod tests {
         assert_eq!(UsbLocation::from_unique_id("6C707041-05AC-0010-0008-000000000001"), None);
         assert_eq!(UsbLocation::from_unique_id("dev.portacap.fake-device"), None);
         assert_eq!(UsbLocation::from_unique_id("0x12345678"), None);
+    }
+
+    #[test]
+    fn a_hubs_super_speed_flags_beat_its_speed_number() {
+        // Capable but not operating at SuperSpeed (a USB 3 stick in a USB 2 port).
+        assert_eq!(UsbSpeed::from_hub_report(2, 0b0010), Some(UsbSpeed::High));
+        assert_eq!(UsbSpeed::from_hub_report(2, 0b0011), Some(UsbSpeed::Super));
+        assert_eq!(UsbSpeed::from_hub_report(3, 0b1111), Some(UsbSpeed::SuperPlus));
+        assert_eq!(UsbSpeed::from_hub_report(1, 0), Some(UsbSpeed::Full));
+        assert_eq!(UsbSpeed::from_hub_report(3, 0), Some(UsbSpeed::Super));
+        assert_eq!(UsbSpeed::from_hub_report(9, 0), None);
     }
 
     #[test]

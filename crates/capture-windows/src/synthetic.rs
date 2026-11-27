@@ -39,7 +39,11 @@ pub fn start_fake_capture(
         active_fps: fps,
         outcome: NegotiationOutcome::Exact,
     };
-    Ok((RunningCapture::new(stop_sender, worker, None), report))
+    // The worker may already be gone (the unplugged scenario); ignore send errors.
+    let request_stop = move || {
+        let _ = stop_sender.send(());
+    };
+    Ok((RunningCapture::new(request_stop, worker), report))
 }
 
 /// Draws and delivers the frames the shared loop asks for until told to stop.

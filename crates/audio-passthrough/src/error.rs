@@ -3,7 +3,7 @@
 /// Why audio passthrough could not start.
 #[derive(Debug, thiserror::Error)]
 pub enum AudioError {
-    /// The Mac has no output device (rare; e.g. all outputs disabled).
+    /// The computer has no output device (rare; e.g. all outputs disabled).
     #[error("no audio output device is available")]
     NoOutputDevice,
     /// The capture card's audio input is not connected any more.
@@ -12,7 +12,7 @@ pub enum AudioError {
     /// The device uses a sample format we do not convert.
     #[error("the audio device uses an unsupported sample format ({0})")]
     UnsupportedSampleFormat(String),
-    /// CoreAudio (through cpal) refused something.
+    /// The system's audio service (through cpal) refused something.
     #[error("audio device error: {0}")]
     Backend(String),
 }

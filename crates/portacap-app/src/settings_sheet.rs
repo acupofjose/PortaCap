@@ -9,8 +9,8 @@
 
 use display_geometry::{AspectOverride, ScalingMode};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Entity, IntoElement, Render, SharedString, Subscription,
-    WeakEntity, Window, div, prelude::*, px,
+    Action, AnyElement, App, ClickEvent, Context, Entity, IntoElement, Render, SharedString,
+    Subscription, WeakEntity, Window, div, prelude::*, px,
 };
 use gpui_kit::component::{
     ActiveTheme, IconName, Selectable, Sizable,
@@ -20,10 +20,13 @@ use gpui_kit::component::{
     tab::{Tab, TabBar},
 };
 
-use crate::actions::SHORTCUT_HELP;
+use crate::actions::{
+    CheckForUpdates, HAS_WINDOW_MENU_BAR, Quit, ReportIssue, SHORTCUT_HELP, ShowAbout,
+    ShowLicenses, ToggleFullScreen,
+};
 use crate::player_view::PlayerView;
 
-/// Frame-rate ceilings offered in the panel. 120 suits ProMotion MacBook Pros.
+/// Frame-rate ceilings offered in the panel. 120 suits high-refresh displays.
 pub const REFRESH_CHOICES_HZ: [f64; 2] = [60.0, 120.0];
 /// Width of the sheet. Wide enough for a mode label such as
 /// "1920×1080 · 60.00 fps · 420f (NV12 (raw))" on one line.
@@ -60,12 +63,14 @@ pub enum PanelAction {
     ChangeAvOffset(i32),
     /// Show or hide the stats overlay.
     ToggleStats,
+    /// Show or hide the status bar.
+    ToggleStatusBar,
 }
 
 /// One capture device as the panel lists it.
 #[derive(Debug, Clone)]
 pub struct DeviceRow {
-    /// AVFoundation unique id.
+    /// The capture backend's unique id for the device.
     pub unique_id: String,
     /// Text to show.
     pub label: String,
@@ -88,7 +93,7 @@ pub struct PanelData {
     pub active_mode_index: Option<usize>,
     /// True if the user locked a mode for this device model.
     pub has_saved_mode: bool,
-    /// Audio inputs CoreAudio lists. Empty for the fake device.
+    /// Audio inputs the system lists. Empty for the fake device.
     pub audio_inputs: Vec<String>,
     /// Audio input in use.
     pub active_audio_input: Option<String>,
@@ -110,6 +115,8 @@ pub struct PanelData {
     pub av_offset_ms: i32,
     /// Whether the stats overlay is on.
     pub show_stats: bool,
+    /// Whether the status bar under the picture is on.
+    pub show_status_bar: bool,
     /// Device, signal and audio details for the Info tab, as titled groups of lines.
     pub details: Vec<(String, Vec<String>)>,
 }
@@ -179,7 +186,7 @@ impl SettingsSheet {
 }
 
 impl Render for SettingsSheet {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(player) = self.player.upgrade() else { return div().into_any_element() };
         let data = player.read(cx).panel_data(cx);
         let tab_bar = TabBar::new("settings-tabs")
@@ -192,7 +199,7 @@ impl Render for SettingsSheet {
             SettingsTab::Video => video_tab(&data, player),
             SettingsTab::Picture => picture_tab(&data, player),
             SettingsTab::Audio => audio_tab(&data, player),
-            SettingsTab::Info => info_tab(&data, player, cx),
+            SettingsTab::Info => info_tab(&data, player, window.is_fullscreen(), cx),
         };
         sheet_root()
             .id("settings-sheet")
@@ -306,9 +313,20 @@ fn audio_tab(data: &PanelData, player: &WeakEntity<PlayerView>) -> Vec<AnyElemen
     ]
 }
 
-fn info_tab(data: &PanelData, player: &WeakEntity<PlayerView>, cx: &App) -> Vec<AnyElement> {
+fn info_tab(
+    data: &PanelData,
+    player: &WeakEntity<PlayerView>,
+    is_full_screen: bool,
+    cx: &App,
+) -> Vec<AnyElement> {
     let stats = switch("settings-stats", data.show_stats, PanelAction::ToggleStats, player);
     let mut sections = vec![section("Overlay", vec![setting_line("Stats overlay (Tab)", stats)])];
+    // With no system menu bar, and the title bar's menus gone in full screen, the sheet must
+    // reach everything that only a menu or a key would otherwise offer.
+    if HAS_WINDOW_MENU_BAR {
+        sections.push(window_section(data, player, is_full_screen));
+        sections.push(help_section());
+    }
     for (title, lines) in &data.details {
         sections.push(section(title, lines.iter().map(|line| text_line(line)).collect()));
     }
@@ -319,6 +337,33 @@ fn info_tab(data: &PanelData, player: &WeakEntity<PlayerView>, cx: &App) -> Vec<
 }
 
 // ----- sections ---------------------------------------------------------------
+
+/// Status bar, full screen and quitting.
+fn window_section(
+    data: &PanelData,
+    player: &WeakEntity<PlayerView>,
+    is_full_screen: bool,
+) -> AnyElement {
+    let status_bar =
+        switch("settings-status-bar", data.show_status_bar, PanelAction::ToggleStatusBar, player);
+    let full_screen = if is_full_screen { "Leave Full Screen" } else { "Full Screen" };
+    let buttons = button_row(vec![
+        action_button("settings-full-screen", full_screen, Box::new(ToggleFullScreen)),
+        action_button("settings-quit", "Quit PortaCap", Box::new(Quit)),
+    ]);
+    section("Window", vec![setting_line("Status bar (I)", status_bar), buttons])
+}
+
+/// The Help menu's entries.
+fn help_section() -> AnyElement {
+    let buttons = button_row(vec![
+        action_button("settings-report-issue", "Report an Issue", Box::new(ReportIssue)),
+        action_button("settings-licenses", "Open Source Licenses", Box::new(ShowLicenses)),
+        action_button("settings-updates", "Check for Updates", Box::new(CheckForUpdates)),
+        action_button("settings-about", "About PortaCap", Box::new(ShowAbout)),
+    ]);
+    section("Help", vec![buttons])
+}
 
 fn device_section(data: &PanelData, player: &WeakEntity<PlayerView>) -> AnyElement {
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -469,6 +514,21 @@ fn shortcut_line(keys: &str, meaning: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// Buttons side by side, wrapping onto more lines when they do not fit.
+fn button_row(buttons: Vec<AnyElement>) -> AnyElement {
+    div().flex().flex_wrap().gap_2().children(buttons).into_any_element()
+}
+
+/// A button that does what the menu item for `action` does.
+fn action_button(id: &'static str, label: &'static str, action: Box<dyn Action>) -> AnyElement {
+    let button = Button::new(id).outline().small().label(label).on_click(
+        move |_: &ClickEvent, window, cx| window.dispatch_action(action.boxed_clone(), cx),
+    );
+    #[cfg(test)]
+    let button = button.debug_selector(move || id.to_string());
+    button.into_any_element()
+}
+
 /// A full-width row in a pick-one list (devices, modes, audio inputs).
 fn list_row(
     id: (&'static str, usize),
@@ -610,6 +670,7 @@ mod tests {
             is_muted: false,
             av_offset_ms: 0,
             show_stats: false,
+            show_status_bar: true,
             details: Vec::new(),
         }
     }

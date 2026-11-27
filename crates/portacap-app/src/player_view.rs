@@ -24,6 +24,7 @@ use gpui::{
 use gpui_kit::component::{
     IconName, Sizable, WindowExt,
     button::{Button, ButtonVariants},
+    menu::AppMenuBar,
 };
 
 use crate::actions::{self, PLAYER_CONTEXT};
@@ -98,14 +99,17 @@ pub struct PlayerView {
     show_stats: bool,
     /// Whether the settings sheet should be on screen.
     is_settings_open: bool,
-    /// Audio inputs for the settings sheet, listed in the background. Listing them asks Core
-    /// Audio and takes milliseconds, too slow for every frame the sheet is drawn: doing that
-    /// stalled the UI and dropped about 100 frames a second (2026-11-24, MS2130).
+    /// Audio inputs for the settings sheet, listed in the background. Listing them asks the
+    /// system's audio service and takes milliseconds, too slow for every frame the sheet is
+    /// drawn: doing that stalled the UI and dropped about 100 frames a second (2026-11-24,
+    /// MS2130).
     audio_input_names: Vec<String>,
     /// Set when the sheet opens, so the audio inputs are listed again.
     needs_audio_input_refresh: bool,
     /// The settings sheet's content view, kept so it remembers its tab.
     settings_sheet: Option<Entity<SettingsSheet>>,
+    /// The menus drawn in the title bar, where the system shows no menu bar of its own.
+    menu_bar: Option<Entity<AppMenuBar>>,
     /// When the mouse last moved over the window, for hiding the pointer in full screen
     /// and the settings button everywhere.
     last_mouse_move: Instant,
@@ -208,6 +212,7 @@ impl PlayerView {
             _save_on_close: save_on_close,
             _activation_watch: activation_watch,
             settings_sheet: None,
+            menu_bar: actions::HAS_WINDOW_MENU_BAR.then(|| AppMenuBar::new(cx)),
             audio_input_names: Vec::new(),
             needs_audio_input_refresh: false,
             last_mouse_move: Instant::now(),
@@ -520,13 +525,13 @@ impl PlayerView {
 // ----- actions ------------------------------------------------------------
 
 impl PlayerView {
-    #[allow(clippy::unused_self, reason = "GPUI action listeners are methods by convention")]
     fn toggle_full_screen(
         &mut self,
         _: &actions::ToggleFullScreen,
         window: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        self.close_window_menu(window, cx);
         tracing::info!(
             event = "fullscreen",
             state = if window.is_fullscreen() { "leave" } else { "enter" },

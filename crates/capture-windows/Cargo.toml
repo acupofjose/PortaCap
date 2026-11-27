@@ -14,14 +14,25 @@ capture-core.workspace = true
 fake-capture.workspace = true
 tracing.workspace = true
 
-# The same `windows` release gpui-pre-windows uses, so it is compiled once.
+# The same `windows` release gpui-pre-windows uses, so it is compiled once. `windows-core`
+# is its core crate, named here because `#[implement]` writes paths to it.
 [target.'cfg(target_os = "windows")'.dependencies]
+windows-core = "0.62"
 windows = { version = "0.62", features = [
+    "Wdk_System_SystemServices",
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_Devices_Usb",
     "Win32_Foundation",
     "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
     "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_IO",
     "Win32_System_Power",
+    "Win32_System_SystemInformation",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [lints]

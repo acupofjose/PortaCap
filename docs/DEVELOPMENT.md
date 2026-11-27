@@ -1,8 +1,15 @@
 # Building and developing PortaCap
 
-Built in Rust with [GPUI](https://www.gpui.rs) for Apple Silicon Macs.
+Built in Rust with [GPUI](https://www.gpui.rs) for Apple Silicon Macs and Windows PCs
+(D-018).
 
 ## Requirements
+
+On Windows: Windows 10 or 11 (x64), Rust 1.92 or later from <https://rustup.rs>, and the
+Visual Studio C++ build tools with a Windows SDK (its `rc.exe` builds the icon, its `fxc.exe`
+compiles GPUI's shaders in release builds).
+
+On a Mac:
 
 - Apple Silicon Mac, macOS 15 or later. Rust 1.92 or later.
 - Rust stable (edition 2024): `rustup default stable`.
@@ -34,6 +41,18 @@ xcrun notarytool store-credentials portacap-notary --apple-id <your Apple ID> --
 packaging/macos/notarize.sh dist portacap-notary    # notarizes the app, then the .dmg
 ```
 
+Build the Windows download (`dist\PortaCap-<version>-windows-x64.zip`, C runtime linked in,
+no installer):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\bundle.ps1
+```
+
+It is unsigned unless you give it a code signing certificate (see the script's help,
+`Get-Help .\packaging\windows\bundle.ps1 -Detailed`). The app icon is
+`packaging\windows\portacap.ico`, made from the Mac icon by
+`packaging\windows\make-icon.ps1`; run that again after the artwork changes.
+
 macOS asks for **camera** and **microphone** access on first launch: that is how macOS lets
 apps read capture devices. To see the prompt again:
 `tccutil reset Camera com.acupofjose.portacap && tccutil reset Microphone com.acupofjose.portacap`.
@@ -48,11 +67,13 @@ apps read capture devices. To see the prompt again:
 | `crates/fake-capture` | test card, frame timing, test tone |
 | `crates/signal-probe` | vendor HDMI info (allow-list; reader not implemented yet) |
 | `crates/capture-macos` | AVFoundation capture (the only `unsafe` capture code) |
-| `crates/capture-windows` | Media Foundation capture for Windows (D-018; not yet run on Windows) |
-| `crates/audio-passthrough` | CoreAudio streams via cpal |
+| `crates/capture-windows` | Media Foundation capture and Windows services (D-018) |
+| `crates/audio-passthrough` | audio streams via cpal (CoreAudio, WASAPI) |
 | `crates/portacap-app` | the GPUI app |
 | `docs/` | spec, decisions, status, latency log |
 | `packaging/macos` | Info.plist, entitlements, bundle script |
+| `packaging/windows` | icon, bundle script |
+| `vendor/` | GPUI crates with small patches (`vendor/README.md`) |
 
 ## Development
 
@@ -88,7 +109,8 @@ python3 scripts/third_party_licenses.py
 
 On GitHub, `.github/workflows/ci.yml` runs format, clippy and tests on Linux and on a
 GitHub-hosted Apple Silicon Mac, and bundles an ad-hoc signed app. A third job builds and
-tests on Windows and uploads `portacap.exe` (D-018; see `docs/WINDOWS_TESTS.md`). It uses no secrets.
+tests on Windows and uploads the zip made by `packaging\windows\bundle.ps1` (D-018; see
+`docs/WINDOWS_TESTS.md`). It uses no secrets.
 
 Release builds run on Gitea Actions instead.
 

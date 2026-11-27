@@ -219,33 +219,30 @@ Found with the MS2130 stick on 2026-11-24 (`docs/STATUS.md`, device testing log)
   hardware checker judges lost pictures and leaves out the seconds around a full-screen switch,
   where macOS holds the window's drawing during its animation.
 
-## D-018 — Windows port, step one: the app on Windows with the fake device
+## D-018 — The Windows port, in steps
 
 Asked for on 2026-11-24. macOS stays the main target; Windows comes in steps, each usable on
 its own:
 
-1. **Build and run with the fake device.** Video is drawn as images.
-2. **Real capture through Media Foundation** in `capture-windows` (built 2026-11-24, see
-   below; not yet run on Windows or tested with the MS2130).
-3. A zero-copy NV12 video surface in GPUI's DirectX renderer, like the Metal one (D-012).
-4. Packaging, Windows-style menus and display-awake / hot-plug / pointer services.
+1. **Build and run with the fake device** (done 2026-11-24).
+2. **Real capture through Media Foundation** in `capture-windows` (done 2026-11-24, first run
+   on Windows 2026-11-27).
+3. **An NV12 video surface in GPUI's DirectX renderer,** like the Metal one (D-012; done
+   2026-11-27).
+4. **Packaging, Windows-style menus and services** (done 2026-11-27).
+
+What has been tried on real hardware is in `docs/STATUS.md`.
 
 How step one is built:
 
 - **One seam.** `portacap-app/src/platform.rs` re-exports `capture-macos` on macOS and the new
   `capture-windows` on Windows. Both offer the same names (`start_capture`,
   `start_fake_capture`, `HotplugWatcher`, `DisplayAwake`, `CapturedFrame`, …), so the app's
-  code is shared. The only `cfg` split in the views is how a frame is drawn (`video_view.rs`).
+  code is shared. Frames differ in type; `frame_bridge.rs` hands either kind to GPUI.
 - **Shared pieces moved to the portable crates**, so both backends use one copy with tests:
   `CapturedFrame<Buffer>` and `CaptureSinks<Buffer>`, `CaptureRequest`, `StartReport`,
   `AccessState` and the fake device list (`capture-core`); the fake device's timing loop
   (`fake_capture::run_frame_loop`).
-- **Video as images on Windows.** GPUI's `surface()` exists only on macOS. On Windows each
-  new frame is converted from NV12 to BGRA on the CPU (`capture_core::Nv12Image::write_bgra`,
-  BT.601 full range like GPUI's Metal shader) and drawn with `img()`. The previous image is
-  removed from GPUI's texture atlas, which otherwise grows with every frame. This breaks the
-  "no CPU copies of pixel data" rule on Windows only: about 8 MB per 1080p frame, fine for
-  60 fps, doubtful for 120. Step 3 replaces it. Integer scaling is not pixel-sharp there yet.
 - **Permissions.** Desktop apps get no camera prompt on Windows, so access reads as granted;
   when the privacy setting blocks desktop apps, opening the device fails with "access
   denied", which becomes the usual permission error with Windows' wording.
@@ -267,12 +264,19 @@ Step two, real capture (2026-11-24):
   the device path is the unique id, and USB ids come from it (`UsbIds::from_device_path`).
   The model id is the name plus USB ids, so a device moved to another port is still
   recognised. Opening a device selects one of its *native media types* (choosing MJPEG or raw,
-  size and rate on the device) and then asks the reader for NV12 full range; with
+  size and rate on the device) and then asks the reader for NV12; with
   `MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING` the reader decodes MJPEG and converts
-  YUY2 itself. Each capture owns one thread that reads frames synchronously and copies them
-  into an `Nv12Image` (`copy_from_strided` drops pitch padding and the extra rows decoders
-  add, 1080 → 1088). Stopping shuts the media source down, so a read waiting on a silent
-  device returns at once.
+  YUY2 itself. Each capture owns one thread, which copies every frame into an `Nv12Image`
+  (`copy_from_strided` drops pitch padding and the extra rows decoders add, 1080 → 1088).
+- **Asynchronous reading** (2026-11-27). The first version called `ReadSample` and waited. With
+  the MS2130 a waiting read did not return after the source was shut down, so the app could
+  not quit. The reader now calls back (`reader_callback.rs`), and the capture thread waits on a
+  channel that also carries the stop request.
+- **The output type names no colour range** (2026-11-27). Asking for full-range NV12 from a
+  device whose NV12 is video range made Media Foundation silently switch the device to MJPEG at
+  twice the rate and decode that. Without a range, raw NV12 passes through untouched, and the
+  reader says which range it delivers (`ColourRange`). The shader and the black-picture check
+  follow that range.
 - **Pure parts are portable and tested.** Media Foundation lists one native type per rate;
   `video_modes_from_native_types` groups them into the app's modes, `native_type_for_choice`
   finds the native type again, and `FourCc::from_media_foundation_subtype` maps subtypes
@@ -284,17 +288,36 @@ Step two, real capture (2026-11-24):
 - **Which device starts.** With nothing remembered, a MacroSilicon chip (most capture sticks)
   wins over other USB devices, then any USB device, then the first. This matters on Windows,
   where a laptop's own webcam is a USB device too; it holds on macOS as well.
-- **Not done yet on Windows:** USB link speed (the app guesses from the mode list), pointer
-  hiding beyond GPUI's own cursor style, and frames still take two CPU copies (out of the
-  Media Foundation buffer, then NV12 → BGRA).
 
-Step three, zero-copy drawing, is postponed: it is much bigger than the Metal patch (D-012).
-In gpui-pre 0.3.14 the video surface exists only for macOS in GPUI's core crate
-(`SurfaceSource`, `PaintSurface` and `Window::paint_surface` carry a `CVPixelBuffer`), and
-the DirectX renderer's `draw_surfaces` is an empty stub. Doing it means vendoring and patching
-two crates, `gpui-pre` itself (a frame type for Windows, the element and paint call) and
-`gpui-pre-windows` (an NV12 shader and pipeline in `shaders.hlsl` and `directx_renderer.rs`),
-plus giving Media Foundation GPUI's Direct3D 11 device (`MF_SOURCE_READER_D3D_MANAGER`) so
-frames stay on the GPU. None of it can be run or checked from a Mac. The image path stays
-until there is a Windows machine to develop it on.
+Step three, the video surface (2026-11-27):
 
+- **Why.** Until then each frame was converted to BGRA on the CPU and drawn as an image. On a
+  Windows 11 PC with an MS2130 at 1080p60 the app used about 0.4 processor cores; with the
+  surface the same measurement gave 0.05 to 0.16.
+- **Two vendored crates.** In gpui-pre 0.3.14 the video surface exists only for macOS in GPUI's
+  core crate, and the DirectX renderer's `draw_surfaces` is empty. `vendor/gpui-pre` gains a
+  frame type for Windows (`Nv12Frame`, sharing the picture's buffer) and
+  `vendor/gpui-pre-windows` the pipeline and shader. See `vendor/README.md`.
+- **Upload, not shared textures.** Luma goes into an `R8` texture and colour into an `R8G8`
+  texture, rewritten when a new frame is drawn. The shader converts BT.601, full or video
+  range, with the same constants as the Metal shader, and samples brightness nearest-neighbour
+  at whole-number scales (the D-012 rule).
+- **What is still copied.** One copy in memory (out of the Media Foundation buffer, so the
+  buffer goes straight back to the device's small pool) and one upload to the graphics card.
+  Keeping frames on the graphics card throughout would mean giving Media Foundation GPUI's
+  Direct3D device (`MF_SOURCE_READER_D3D_MANAGER`) and sharing textures between threads. Not
+  worth it at the measured load; raw NV12 from a USB device starts in memory anyway.
+
+Step four, the rest (2026-11-27):
+
+- **Menus.** Windows has no system menu bar, so the title bar draws gpui-kit's `AppMenuBar`.
+  Full screen hides the title bar, so the settings sheet's Info tab has the Window and Help
+  actions.
+- **Packaging.** `packaging/windows/bundle.ps1` builds a zip with the C runtime linked in, so
+  nothing else has to be installed, and signs it if given a certificate. The icon and version
+  information are linked by `build.rs` through `embed-resource`; the application manifest
+  stays GPUI's. A release build uses the "windows" subsystem and attaches to the terminal it was
+  started from, so logs still show there.
+- **Services.** USB link speed is asked of the hub the device is plugged into (read-only
+  queries, D-007). The pointer is hidden with `SetCursor(None)` until it moves. Settings are
+  saved in `%APPDATA%\PortaCap`. The update check uses the `curl.exe` that comes with Windows.

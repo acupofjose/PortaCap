@@ -1,18 +1,26 @@
 # Windows test checklist
 
-The Windows port (D-018) builds and passes its checks, but has never run on Windows. This list
-is the first hands-on run. Write each result in `docs/STATUS.md` (device testing log), with
-the Windows version and the capture device.
+The Windows port (D-018) first ran on Windows on 2026-11-27. Automated runs on that day
+covered building, the fake device and short runs with an MS2130 stick; what they showed is in
+the device testing log in `docs/STATUS.md`. This list is what still needs a person at the PC.
+Write each result in that log, with the Windows version and the capture device.
 
 You need: a Windows 10 or 11 PC (x64), the MS2130 stick, a console or other HDMI source, Rust
 from <https://rustup.rs> with the Visual Studio C++ build tools it asks for, and this
-repository. Run the commands in PowerShell from the repository folder.
+repository. Run the commands in PowerShell from the repository folder. The steps in
+`docs/HARDWARE_TESTS.md` also run here, with `scripts\hwtest.ps1`.
 
 ## 1. Build and checks
 
 ```powershell
 cargo clippy --workspace --all-targets -- -D warnings
+```
+
+```powershell
 cargo test --workspace
+```
+
+```powershell
 cargo build --release -p portacap-app
 ```
 
@@ -21,43 +29,46 @@ cargo build --release -p portacap-app
 ## 2. Fake device (no hardware)
 
 ```powershell
-$env:PORTACAP_FAKE="normal"; $env:PORTACAP_SMOKE="10"; .\target\release\portacap.exe
+$env:PORTACAP_FAKE="normal"; .\target\release\portacap.exe
 ```
 
 - [ ] A window opens with the moving test card, colours like on the Mac (grey bars, no green
-      or purple tint).
-- [ ] The log shows `arriving 60.0 fps`, and the app quits by itself after 10 s.
-- [ ] Run again without `PORTACAP_SMOKE`: Tab shows stats, `,` opens settings, `S` changes
-      scaling, F11 or `F` enters full screen, Esc leaves it, Ctrl+Q quits.
+      or purple tint), and the movement looks even.
+- [ ] Tab shows stats, `,` opens settings, `S` changes scaling, F11 or `F` enters full screen,
+      Esc leaves it, Ctrl+Q quits.
+- [ ] In Integer mode, with a window larger than the picture, pixels look square and crisp.
 
-Clear the variables before the next steps: `Remove-Item Env:PORTACAP_FAKE, Env:PORTACAP_SMOKE`.
+Clear the variable before the next steps: `Remove-Item Env:PORTACAP_FAKE`.
 
 ## 3. Real device
 
 ```powershell
-$env:RUST_LOG="info"; .\target\release\portacap.exe
+.\target\release\portacap.exe
 ```
 
 - [ ] With the stick plugged in, it is picked by itself (not the laptop webcam) and the
-      console picture shows.
-- [ ] Settings › Device lists the stick and any webcam; switching between them works.
-- [ ] The mode list matches what the stick offers (1920×1080 at 60 and 30 fps, MJPEG and
-      YUY2 or NV12). Press `V` through several modes; each one shows a picture.
-- [ ] Colours look right: dark scenes are dark, not grey (a grey black means the
-      full-range request was ignored).
-- [ ] Stats overlay (Tab): note arrival fps, arrival→draw p95, skipped and lost pictures, and
-      CPU use in Task Manager (frames are copied and converted on the CPU for now).
-- [ ] Audio plays from the stick's input; mute and volume work.
+      console picture shows, with sound.
+- [ ] Settings › Video lists the stick and any webcam; switching between them works.
+- [ ] Press `V` through several video modes; each one shows a picture. Note which modes show
+      the "delivers only … fps" warning, and the source's own refresh rate.
+- [ ] Colours look right: dark scenes are dark, not grey, and bright ones are not clipped.
+- [ ] Play for 10 minutes with the stats overlay (Tab): note arrival fps, arrival→draw p95,
+      skipped and lost pictures, and audio underruns. Listen for clicks.
+- [ ] Minimise, restore, maximise, move to another monitor, lock and unlock the PC, and let it
+      sleep and wake: the picture comes back each time.
 
 ## 4. Hot-plug
 
 - [ ] Unplug the stick while it plays: the app notices within a few seconds and shows the
       "no capture device" help (or falls back to the webcam).
 - [ ] Plug it back in: capture restarts by itself on the stick.
-- [ ] Plug it into a different USB port: still recognised as the same device.
+- [ ] Plug it into a different USB port: still recognised as the same device. In a USB 2 port
+      the status bar warns about the slow link.
 
-## 5. Display stays awake
+## 5. Full screen and display awake
 
+- [ ] In full screen the pointer hides after 2 s without movement and comes back when moved,
+      also after switching to another app and back.
 - [ ] Set Settings › System › Power › "Turn off my screen after" to 1 minute. Leave the app
       playing without touching the PC for 2 minutes: the screen stays on.
 - [ ] Quit the app and wait 2 minutes: the screen turns off as usual.
@@ -70,10 +81,19 @@ $env:RUST_LOG="info"; .\target\release\portacap.exe
       camera", start the app: it says camera access is not allowed, with the Windows wording.
       Turn it back on afterwards.
 
-## 7. Help menu
+## 7. Menus and Help
 
-Windows has no menu bar, and the app does not yet put the Help items anywhere else (D-018,
-step 4). Note whether GPUI shows any menu at all.
+- [ ] The menus in the title bar open, and each item works. In full screen, the settings
+      sheet's Info tab offers the window and help actions.
+- [ ] Help › About says "Windows" and the build; Open Source Licenses lists about 418
+      libraries; Check for Updates answers.
 
-- [ ] If a menu shows: About says "Windows" and the build; Open Source Licenses lists about
-      418 libraries; Check for Updates answers.
+## 8. The download
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\bundle.ps1
+```
+
+- [ ] On a PC without the development tools, unzip and start `portacap.exe`: it runs, with its
+      icon in Explorer and on the taskbar. (Unsigned, so SmartScreen warns once.)
+- [ ] Starting it from a terminal shows log lines there when `$env:RUST_LOG="info"` is set.

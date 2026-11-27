@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize
 
 /// Audio buffered between input and output, before the user's A/V offset.
 /// About one 60 Hz video frame: low enough to feel in sync, high enough to
-/// absorb USB and CoreAudio callback jitter.
+/// absorb USB and audio callback jitter.
 const BASE_BUFFER_MS: i32 = 15;
 /// Never buffer less than this, whatever the offset says, or we underrun.
 const MIN_BUFFER_MS: i32 = 5;

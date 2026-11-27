@@ -58,6 +58,17 @@ impl NativeMediaType {
         })
     }
 
+    /// `requested` as it is really streamed when the device uses this type: the same mode,
+    /// with this type's size and format. Equal to `requested` when the device obeyed.
+    pub fn as_active_mode(&self, requested: &VideoMode) -> VideoMode {
+        VideoMode {
+            width: self.width,
+            height: self.height,
+            pixel_format: self.pixel_format,
+            ..requested.clone()
+        }
+    }
+
     fn has_same_picture(&self, mode: &VideoMode) -> bool {
         self.width == mode.width
             && self.height == mode.height
@@ -198,6 +209,17 @@ mod tests {
         };
         assert_eq!(native_type_for_choice(&types, &pick(0)), Some(1));
         assert_eq!(native_type_for_choice(&types, &pick(1)), Some(0));
+    }
+
+    #[test]
+    fn a_substituted_format_shows_in_the_active_mode() {
+        let raw = native(0, FourCc::NV12_VIDEO_RANGE, (1920, 1080), (120, 1));
+        let requested = video_modes_from_native_types(&[raw])[0].clone();
+        assert_eq!(raw.as_active_mode(&requested), requested);
+        let compressed = native(1, FourCc::MJPEG, (1920, 1080), (240, 1));
+        let active = compressed.as_active_mode(&requested);
+        assert_eq!(active.pixel_format, FourCc::MJPEG);
+        assert_eq!(active.index, requested.index);
     }
 
     #[test]

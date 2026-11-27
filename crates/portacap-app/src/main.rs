@@ -3,13 +3,17 @@
 //! This file only starts things: logging, settings, key bindings and the
 //! window. The real work lives in `player_view.rs`.
 
+// A release build on Windows is a window program, so starting it opens no console window.
+// `main` attaches to the starting terminal's console instead, so logs still show there.
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
+
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod actions;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod build_info;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod capture_control;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod frame_bridge;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod help_menu;
@@ -34,6 +38,9 @@ fn main() {
     use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
     use gpui_kit::component::TitleBar;
 
+    // Before anything is written, or the first log lines would be lost.
+    #[cfg(target_os = "windows")]
+    capture_windows::attach_parent_console();
     init_logging();
     // The menu bar shows "PortaCap" for unbundled runs because build.rs embeds an Info.plist.
     let settings = settings::Settings::load();
@@ -51,8 +58,8 @@ fn main() {
         let window_size = settings.window_size.unwrap_or(DEFAULT_WINDOW_SIZE);
         let bounds =
             Bounds::centered(None, size(px(window_size.width), px(window_size.height)), cx);
-        // gpui-kit's title bar draws the title area itself; macOS keeps the window title
-        // (hidden) for the Window menu and Mission Control.
+        // gpui-kit's title bar draws the title area itself; the system keeps the hidden window
+        // title for its window lists (the Window menu and Mission Control, or the taskbar).
         let (min_width, min_height) = settings::MIN_WINDOW_SIZE;
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -94,7 +101,7 @@ fn main() {
     std::process::exit(1);
 }
 
-/// Logs to stderr. Set `RUST_LOG=debug` for more detail.
+/// Logs to standard output. Set `RUST_LOG=debug` for more detail.
 fn init_logging() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));

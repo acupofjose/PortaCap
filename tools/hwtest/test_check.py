@@ -1,5 +1,7 @@
 """Tests for check.py, using made-up logs. Run: python3 -m unittest discover tools/hwtest"""
 
+import os
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -41,6 +43,21 @@ class ParsingTests(unittest.TestCase):
         self.assertEqual(events[0]["device"], "USB3 Video")
         self.assertEqual(events[0]["audio_input"], "USB2 Digital Audio")
         self.assertEqual(check.number(events[0], "fps"), 60.0)
+
+    def test_unwraps_optional_values_that_are_not_text(self):
+        events = check.parse_log('2026-11-22T12:00:00.5Z  INFO hwtest event="capture_started" usb_speed=Some(High) audio_problem=None')
+        self.assertEqual(events[0]["usb_speed"], "High")
+        self.assertEqual(events[0]["audio_problem"], "None")
+
+    def test_reads_logs_in_the_encodings_windows_produces(self):
+        text = line(0, "capture_started", mode="1920×1080 · 60.00 fps") + "\r\n"
+        for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+            with self.subTest(encoding=encoding), tempfile.TemporaryDirectory() as folder:
+                path = os.path.join(folder, "run.log")
+                with open(path, "wb") as log:
+                    log.write(text.encode(encoding))
+                events = check.parse_log(check.read_log(path))
+                self.assertEqual(events[0]["mode"], "1920×1080 · 60.00 fps")
 
     def test_ignores_other_log_lines_and_colour_codes(self):
         text = "random line\n\x1b[2m2026-11-22T12:00:00.5Z\x1b[0m INFO other event=\"x\""
@@ -111,6 +128,11 @@ class StepTests(unittest.TestCase):
         self.assertTrue(run("usb2", [started(0, speed="High")])["link reported as USB 2 or slower"])
         self.assertFalse(run("usb2", [started(0, speed="Super")])["link reported as USB 2 or slower"])
 
+    def test_usb2_speed_that_windows_did_not_read_is_left_to_the_person(self):
+        events = check.parse_log(started(0, speed="None"))
+        self.assertTrue(all(ok for _, ok, _ in check.check_usb2(events, "win32")))
+        self.assertFalse(all(ok for _, ok, _ in check.check_usb2(events, "darwin")))
+
     def test_scaling_and_mode_lock(self):
         statuses = [line(i, "status", text=f"Scaling: {m}") for i, m in enumerate(["fill", "stretch", "integer", "1:1", "fit"])]
         statuses += [line(10 + i, "status", text=f"Aspect: {a}") for i, a in enumerate(["16:9", "4:3", "source"])]
@@ -123,6 +145,25 @@ class StepTests(unittest.TestCase):
         self.assertTrue(all(run("tcc", lines).values()))
         already = [line(0, "permissions", camera="Granted"), started(1)]
         self.assertFalse(run("tcc", already)["camera permission began as NotDetermined"])
+
+
+class InstructionTests(unittest.TestCase):
+    def test_every_step_names_the_quit_keys_of_the_system(self):
+        for step in check.STEPS:
+            with self.subTest(step=step):
+                mac = check.instructions_for(step, "darwin")
+                windows = check.instructions_for(step, "win32")
+                self.assertIn("Quit with Cmd-Q.", mac)
+                self.assertIn("Quit with Ctrl+Q.", windows)
+                self.assertNotIn("{", mac + windows)
+                self.assertNotIn("Cmd", windows)
+                self.assertNotIn("MacBook", windows)
+
+    def test_bundle_permission_step_is_mac_only(self):
+        self.assertFalse(check.is_available("tcc", "win32"))
+        self.assertTrue(check.is_available("tcc", "darwin"))
+        marked = [text for text in check.step_list("win32") if text.endswith("(macOS only)")]
+        self.assertEqual([text.split()[0] for text in marked], ["tcc"])
 
 
 if __name__ == "__main__":

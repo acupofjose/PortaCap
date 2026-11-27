@@ -40,7 +40,7 @@ pub fn list_video_devices() -> Vec<CaptureDevice> {
 pub fn find_video_device_modes(unique_id: &str) -> Option<Vec<VideoMode>> {
     let _com = ComThread::enter().ok()?;
     let activation = find_activation(unique_id).ok()??;
-    let source = OpenedSource::open(&activation)
+    let source = OpenedSource::open(&activation, None)
         .inspect_err(|error| tracing::warn!(%error, device = unique_id, "cannot open device"))
         .ok()?;
     let modes = video_modes_from_native_types(&native_media_types(&source.reader));

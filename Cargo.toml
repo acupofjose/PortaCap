@@ -66,15 +66,15 @@ rtrb = "0.3"
 
 # Support.
 futures = "0.3"
-# Windows draws video as GPUI images (`gpui::RenderImage` holds `image::Frame`s); must be
-# the version gpui-pre uses.
-image = { version = "0.25", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Build time only: links the Windows icon and version information into the app. Already in the
+# lock file through GPUI, which uses it for its manifest.
+embed-resource = "3.0"
 
 [workspace.lints.rust]
 missing_docs = "warn"
@@ -101,9 +101,12 @@ cast_possible_wrap = "allow"
 lto = "thin"
 codegen-units = 1
 
-# GPUI's Apple renderer (gpui-pre-apple, pinned by gpui-kit) with one change: its video surface
-# shader draws the picture with smooth filtering even at an exact whole-number multiple
-# (integer / 1:1 scaling), which softens the pixels. The copy in vendor/gpui-pre-apple differs
-# only in src/shaders.metal; see docs/DECISIONS.md (D-012, D-014) and docs/patches/.
+# Vendored GPUI crates (pinned by gpui-kit), each with a small PortaCap patch; vendor/README.md
+# describes them and docs/patches/ holds the diffs.
+# - gpui-pre-apple: the Metal video shader stays sharp at whole-number scales (D-012, D-014).
+# - gpui-pre and gpui-pre-windows: an NV12 video surface for the DirectX renderer, with the same
+#   sharp rule (D-018).
 [patch.crates-io]
+gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
+gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
