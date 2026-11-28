@@ -25,6 +25,20 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 target="aarch64-apple-ios-sim"
 
+# Compiles Assets.xcassets (the app icon, made by tools/icon/make-icon.swift) into the bundle
+# as Xcode would, and adds the icon keys actool reports to the bundle's Info.plist.
+add_app_icon() {
+    local app="$1"
+    local partial_plist
+    partial_plist="$(mktemp -t portacap-icon).plist"
+    xcrun actool "$script_dir/Assets.xcassets" --compile "$app" --platform iphonesimulator \
+        --minimum-deployment-target 17.0 --target-device ipad --app-icon AppIcon \
+        --output-partial-info-plist "$partial_plist" --output-format human-readable-text \
+        > /dev/null
+    /usr/libexec/PlistBuddy -c "Merge $partial_plist" "$app/Info.plist" > /dev/null
+    rm -f "$partial_plist"
+}
+
 version="${PORTACAP_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo_root/Cargo.toml" | head -n 1)}"
 build_number="${PORTACAP_BUILD:-$(git -C "$repo_root" rev-list --count HEAD 2>/dev/null || echo 1)}"
 
@@ -51,6 +65,7 @@ sed -e "s/\$(MARKETING_VERSION)/$version/" -e "s/\$(CURRENT_PROJECT_VERSION)/$bu
 # iPad only: iPhones do not offer external cameras to apps (D-020). Xcode sets this from
 # TARGETED_DEVICE_FAMILY.
 plutil -insert UIDeviceFamily -json '[2]' "$app_dir/Info.plist"
+add_app_icon "$app_dir"
 plutil -lint "$app_dir/Info.plist"
 
 codesign --force --sign - --timestamp=none "$app_dir"

@@ -10,6 +10,10 @@
 // Outputs:
 //   packaging/macos/PortaCap.icns   the icon the app bundle ships
 //   docs/icon-preview.png           a 1024x1024 preview for humans
+//   packaging/ios/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+//                                   the iPad icon: the same plate and artwork, but square,
+//                                   opaque and filling the canvas, because iPadOS rounds the
+//                                   corners itself and App Store icons may not be transparent
 //
 // The artwork is cropped to its visible pixels and scaled to fill the icon, so there is
 // no dead space around it. Only tools present on every Mac are used (CoreGraphics, iconutil).
@@ -59,7 +63,32 @@ func visibleBounds(of image: CGImage) -> CGRect {
 
 let art = fullArt.cropping(to: visibleBounds(of: fullArt))!
 
-/// The rounded-square plate behind the artwork: dark teal, lighter towards the top.
+/// The plate's gradient: dark teal, lighter towards the top.
+func drawPlateGradient(_ context: CGContext, rect: CGRect) {
+    let gradient = CGGradient(
+        colorsSpace: colorSpace,
+        colors: [
+            CGColor(red: 0.13, green: 0.36, blue: 0.38, alpha: 1),
+            CGColor(red: 0.03, green: 0.10, blue: 0.12, alpha: 1),
+        ] as CFArray, locations: [0, 1])!
+    context.drawLinearGradient(
+        gradient, start: CGPoint(x: 0, y: rect.maxY), end: CGPoint(x: 0, y: rect.minY), options: [])
+}
+
+/// The artwork centred in `rect`, filling `fillFraction` of it, with a soft shadow.
+func drawArt(_ context: CGContext, in rect: CGRect, canvas: CGFloat) {
+    let scale = rect.width * fillFraction / CGFloat(max(art.width, art.height))
+    let drawSize = CGSize(width: CGFloat(art.width) * scale, height: CGFloat(art.height) * scale)
+    let drawRect = CGRect(
+        x: rect.midX - drawSize.width / 2, y: rect.midY - drawSize.height / 2,
+        width: drawSize.width, height: drawSize.height)
+    context.setShadow(
+        offset: CGSize(width: 0, height: -canvas * 0.012), blur: canvas * 0.02,
+        color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.45))
+    context.draw(art, in: drawRect)
+}
+
+/// The rounded-square plate behind the artwork.
 func drawTile(_ context: CGContext, rect: CGRect, canvas: CGFloat) {
     let path = CGPath(
         roundedRect: rect, cornerWidth: rect.width * 0.225, cornerHeight: rect.width * 0.225,
@@ -76,14 +105,7 @@ func drawTile(_ context: CGContext, rect: CGRect, canvas: CGFloat) {
     context.saveGState()
     context.addPath(path)
     context.clip()
-    let gradient = CGGradient(
-        colorsSpace: colorSpace,
-        colors: [
-            CGColor(red: 0.13, green: 0.36, blue: 0.38, alpha: 1),
-            CGColor(red: 0.03, green: 0.10, blue: 0.12, alpha: 1),
-        ] as CFArray, locations: [0, 1])!
-    context.drawLinearGradient(
-        gradient, start: CGPoint(x: 0, y: rect.maxY), end: CGPoint(x: 0, y: rect.minY), options: [])
+    drawPlateGradient(context, rect: rect)
     context.restoreGState()
 }
 
@@ -97,15 +119,20 @@ func drawIcon(pixelSize: Int) -> CGImage {
     let tileRect = CGRect(
         x: (canvas - tileSide) / 2, y: (canvas - tileSide) / 2, width: tileSide, height: tileSide)
     if usesTile { drawTile(context, rect: tileRect, canvas: canvas) }
-    let scale = tileSide * fillFraction / CGFloat(max(art.width, art.height))
-    let drawSize = CGSize(width: CGFloat(art.width) * scale, height: CGFloat(art.height) * scale)
-    let drawRect = CGRect(
-        x: (canvas - drawSize.width) / 2, y: (canvas - drawSize.height) / 2,
-        width: drawSize.width, height: drawSize.height)
-    context.setShadow(
-        offset: CGSize(width: 0, height: -canvas * 0.012), blur: canvas * 0.02,
-        color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.45))
-    context.draw(art, in: drawRect)
+    drawArt(context, in: tileRect, canvas: canvas)
+    return context.makeImage()!
+}
+
+/// The iPad icon: the plate fills the whole square and there is no alpha channel.
+func drawIosIcon(pixelSize: Int) -> CGImage {
+    let context = CGContext(
+        data: nil, width: pixelSize, height: pixelSize, bitsPerComponent: 8, bytesPerRow: 0,
+        space: colorSpace, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    context.interpolationQuality = .high
+    let canvas = CGFloat(pixelSize)
+    let rect = CGRect(x: 0, y: 0, width: canvas, height: canvas)
+    drawPlateGradient(context, rect: rect)
+    drawArt(context, in: rect, canvas: canvas)
     return context.makeImage()!
 }
 
@@ -141,6 +168,11 @@ iconutil.waitUntilExit()
 guard iconutil.terminationStatus == 0 else { fatalError("iconutil failed") }
 
 print("Wrote \(icnsUrl.path)")
+
+let iosIconUrl = repoRoot.appendingPathComponent(
+    "packaging/ios/Assets.xcassets/AppIcon.appiconset/AppIcon.png")
+writePng(drawIosIcon(pixelSize: 1024), to: iosIconUrl)
+print("Wrote \(iosIconUrl.path)")
 if CommandLine.arguments.contains("--keep-iconset") {
     print("Iconset left in \(iconsetUrl.path)")
 } else {
