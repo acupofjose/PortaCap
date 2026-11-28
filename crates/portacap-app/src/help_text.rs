@@ -60,6 +60,17 @@ pub const CAMERA_PERMISSION_BODY: &str = "Windows treats capture cards as camera
      as a microphone. Turn on \"Let desktop apps access your camera\" and \"…your microphone\" \
      under Settings > Privacy & security, then reopen PortaCap.";
 
+/// Shown when the permission question was asked and nothing was decided.
+#[cfg(target_os = "macos")]
+pub const CAMERA_UNANSWERED_BODY: &str = "macOS did not show the camera question. This can happen \
+     when PortaCap is started from another app. Quit PortaCap, open it from Finder, and click Allow \
+     when macOS asks for the camera and microphone.";
+/// Shown when the permission question was asked and nothing was decided.
+#[cfg(not(target_os = "macos"))]
+pub const CAMERA_UNANSWERED_BODY: &str = "Windows did not decide about camera access. Turn on \
+     \"Let desktop apps access your camera\" and \"…your microphone\" under Settings > Privacy & \
+     security, then reopen PortaCap.";
+
 /// Deep link to the Camera privacy settings.
 #[cfg(target_os = "macos")]
 pub const CAMERA_SETTINGS_URL: &str =

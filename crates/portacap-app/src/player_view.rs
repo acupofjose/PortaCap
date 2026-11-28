@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::platform;
-use crate::platform::{AccessState, CaptureSinks, CapturedFrame, HotplugWatcher};
+use crate::platform::{CaptureSinks, CapturedFrame, HotplugWatcher};
 use audio_passthrough::PassthroughControl;
 use capture_core::{
     CadenceSnapshot, CadenceTracker, CaptureDevice, FrameMailbox, ModeChoice, NegotiationOutcome,
-    NoPictureGate, SignalPresence, SignalReport, delivery_shortfall, device_to_start,
-    monotonic_micros,
+    NoPictureGate, PermissionStep, SignalPresence, SignalReport, delivery_shortfall,
+    device_to_start, monotonic_micros,
 };
 use display_geometry::{AspectOverride, ScalingMode};
 use fake_capture::Scenario;
@@ -87,7 +87,8 @@ pub struct PlayerView {
     background_events: UnboundedSender<BackgroundEvent>,
     audio_control: PassthroughControl,
     fake_scenario: Option<Scenario>,
-    camera_access: AccessState,
+    /// Where this launch stands with the camera permission.
+    permission_step: PermissionStep,
     devices: Vec<CaptureDevice>,
     active: Option<ActiveCapture>,
     is_starting: bool,
@@ -208,7 +209,7 @@ impl PlayerView {
             background_events,
             audio_control,
             fake_scenario,
-            camera_access: AccessState::NotDetermined,
+            permission_step: PermissionStep::default(),
             devices: Vec::new(),
             active: None,
             is_starting: false,
@@ -250,21 +251,24 @@ impl PlayerView {
     fn check_permissions(&mut self, cx: &mut Context<Self>) {
         if self.fake_scenario.is_some() {
             // The fake device needs no camera; skip the prompt for demos and CI.
-            self.camera_access = AccessState::Granted;
+            self.permission_step = PermissionStep::UseCamera;
             self.refresh_devices(cx);
             return;
         }
-        self.camera_access = platform::camera_access();
-        tracing::info!(event = "permissions", camera = ?self.camera_access, "hwtest");
-        match self.camera_access {
-            AccessState::Granted => self.refresh_devices(cx),
-            AccessState::NotDetermined => {
+        let access = platform::camera_access();
+        tracing::info!(event = "permissions", camera = ?access, "hwtest");
+        self.permission_step = self.permission_step.after(access);
+        match self.permission_step {
+            PermissionStep::UseCamera => self.refresh_devices(cx),
+            PermissionStep::Ask => {
                 let events = self.background_events.clone();
                 platform::request_camera_and_microphone(move |_, _| {
                     let _ = events.unbounded_send(BackgroundEvent::PermissionsAnswered);
                 });
             }
-            AccessState::Denied | AccessState::Restricted => cx.notify(),
+            PermissionStep::NotChecked
+            | PermissionStep::ShowRefused
+            | PermissionStep::ShowUnanswered => cx.notify(),
         }
     }
 
@@ -809,22 +813,38 @@ impl PlayerView {
         sections
     }
 
+    /// The centred help for missing camera permission, if that is what stops the picture.
+    fn permission_message(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match self.permission_step {
+            PermissionStep::ShowRefused => {
+                let button = Button::new("open-privacy-settings")
+                    .primary()
+                    .mt_2()
+                    .label("Open Privacy Settings")
+                    .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
+                        cx.open_url(help_text::CAMERA_SETTINGS_URL);
+                    }))
+                    .into_any_element();
+                Some(overlays::centred_message(
+                    help_text::CAMERA_PERMISSION_TITLE,
+                    &[help_text::CAMERA_PERMISSION_BODY.to_string()],
+                    Some(button),
+                ))
+            }
+            // No settings button here: an app that was never asked about is not listed there.
+            PermissionStep::ShowUnanswered => Some(overlays::centred_message(
+                help_text::CAMERA_PERMISSION_TITLE,
+                &[help_text::CAMERA_UNANSWERED_BODY.to_string()],
+                None,
+            )),
+            PermissionStep::NotChecked | PermissionStep::Ask | PermissionStep::UseCamera => None,
+        }
+    }
+
     /// The big centred message, if one is needed right now.
     fn centred_message(&self, report: &SignalReport, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if matches!(self.camera_access, AccessState::Denied | AccessState::Restricted) {
-            let button = Button::new("open-privacy-settings")
-                .primary()
-                .mt_2()
-                .label("Open Privacy Settings")
-                .on_click(cx.listener(|_, _: &ClickEvent, _, cx| {
-                    cx.open_url(help_text::CAMERA_SETTINGS_URL);
-                }))
-                .into_any_element();
-            return Some(overlays::centred_message(
-                help_text::CAMERA_PERMISSION_TITLE,
-                &[help_text::CAMERA_PERMISSION_BODY.to_string()],
-                Some(button),
-            ));
+        if let Some(message) = self.permission_message(cx) {
+            return Some(message);
         }
         if self.is_starting {
             return Some(overlays::centred_message("Starting capture…", &[], None));
