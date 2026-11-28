@@ -22,6 +22,7 @@ pub mod mode_selection;
 pub mod native_media_type;
 pub mod negotiation;
 pub mod nv12_image;
+pub mod permission_step;
 pub mod signal_info;
 pub mod usb_link;
 pub mod video_mode;
@@ -50,6 +51,7 @@ pub use negotiation::{
     compare_requested_and_active, looks_like_usb2_link,
 };
 pub use nv12_image::Nv12Image;
+pub use permission_step::PermissionStep;
 pub use signal_info::{
     Confidence, NO_PICTURE_GRACE_MS, NoPictureGate, SignalPresence, SignalReport, VendorTiming,
 };

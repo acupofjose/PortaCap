@@ -187,6 +187,11 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   the terminal. The user then checked Settings › Info and the stats overlay by eye: both seemed
   to work. **Not checked:** frame rates (no stats were logged), lost frames while reading, and
   4K.
+- 2026-11-28, **repeating camera question fixed** (macOS): a bare binary started from another
+  app's shell asked for camera permission 594 times in 25 seconds. The app now asks at most
+  once per launch and otherwise shows help (`capture_core::PermissionStep`, tested). A real
+  run on the fix branch logged two permission lines. **Not checked:** the new help message by
+  eye.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.
@@ -195,7 +200,6 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
 
 - Windows: see the 2026-11-27 entries above and `docs/WINDOWS_TESTS.md`. HDCP state and EDID are not reported over UVC on either system.
 - Following the HDMI input on macOS is not checked at 4K, and the frames lost while reading are not measured there.
-- macOS: when the camera question cannot be shown (seen when the app was started by another app's shell, 2026-11-28), permission stays undetermined and the app asks again about 24 times a second.
 - The pointer hides after 2 s without movement in full screen (`CursorStyle::None`). Built, **not yet seen** in full screen.
 - Integer scaling samples brightness nearest-neighbour through a patched GPUI shader (D-012, now `vendor/gpui-pre-apple`). It compiles and the app runs with it, but the crispness has **not been checked by eye** yet.
 - USB link speed is read from IOKit for USB cameras (`capture-macos/src/usb_speed.rs`); the mode-list guess is only a fallback.
