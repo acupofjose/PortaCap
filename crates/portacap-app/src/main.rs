@@ -29,6 +29,8 @@ mod settings;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod settings_sheet;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
+mod touch_layout;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod update_check;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod video_view;

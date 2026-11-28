@@ -16,6 +16,7 @@ use gpui_kit::component::{
 
 use super::codec_help::codec_help;
 use super::{PanelAction, SettingsSheet, apply, stacked_line};
+use crate::touch_layout::{CONTROL_SIZE, TOUCH_TARGET, touch_target};
 
 /// One row of a select: its text, and the change picking it asks for.
 #[derive(Debug, Clone, PartialEq)]
@@ -136,8 +137,12 @@ impl ModeSelects {
             .iter()
             .zip(SELECTS)
             .map(|(state, (label, id))| {
-                let select =
-                    Select::new(state).id(id).accessibility_label(label).small().into_any_element();
+                let select = Select::new(state)
+                    .id(id)
+                    .accessibility_label(label)
+                    .with_size(CONTROL_SIZE)
+                    .map(|select| touch_target(select, TOUCH_TARGET))
+                    .into_any_element();
                 // Tests look the row up by name to click the select.
                 let row = div().w_full().child(select);
                 #[cfg(test)]

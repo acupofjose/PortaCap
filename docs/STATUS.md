@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-28, iPad app runs in the simulator with the fake device (I0).
+Last updated: 2026-11-28, iPad touch layout and left-edge swipe (I3, part).
 
 ## How this code was written
 
@@ -210,6 +210,36 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   (precompiled shaders) drew the test card, 60.1 fps arriving, and a `PORTACAP_SMOKE=6` run
   ended by itself. **Not checked:** a real iPad, a capture card, the keyboard shortcuts,
   portrait.
+- 2026-11-28, **first real iPad run** (iPad Pro 11-inch M1, iPadOS 26, built and signed with
+  `packaging/ios/PortaCap.xcodeproj`): the fake device ran at 59.9 fps, arrival→draw p95
+  4.9 ms, no lost pictures. With the MS2130 stick: the camera prompt appeared, "USB3 Video" was
+  found, 1920×1080 NV12 was locked (`Exact`) and the picture looked right to the user; unplugging
+  was noticed. **Open:** no sound (cpal on iOS only offers "Default Device", so no input
+  matched; I2); the replug was not seen in the log; the mode was logged as 240 fps, while the Mac
+  tops out at 120 (not checked).
+- 2026-11-28, **touch layout** (I3, part): on iPad the controls are one size larger
+  (`touch_layout.rs`), the status bar and settings sheet pad for the safe area, a tap shows the
+  settings button, and a swipe from the left edge opens Settings. iPadOS 26 shows a windowed app
+  even with `UIRequiresFullScreen`; its leading-edge gesture then reports only its start and
+  cancels the touches, so Settings opens as soon as the gesture starts (`edge_swipe.rs`; a touch
+  pan from the edge is the fallback, tested). The window buttons are drawn over the top-left
+  corner outside the safe area, so the sheet's title is pushed down on iPad. Seen in the
+  simulator: the swipe opens the sheet with the larger controls. On the iPad the user found
+  the swipe worked well, but the controls still small and the status bar text too close to
+  the edges. Buttons, selects and list rows now get at least 48 × 48 pixels on iPad
+  (`touch_target`; gpui-kit's large button is only 32 tall), − and + and "Look again" 40, the
+  switches are the large size, and the status bar text keeps 24 pixels from each side (8 on
+  the desktop, which is gpui-kit's own padding and had been lost to the safe-area change).
+  Then the settings tabs: on iPad they are gpui-kit's large size and share the sheet's width
+  evenly, and the status bar text is centred in the whole bar (bottom safe area included),
+  which still keeps it clear of the home indicator. Seen in the simulator (a tap on "Info"
+  switches tab); installed on the iPad, **not yet tried there**.
+- 2026-11-28, **iPad app icon**: `tools/icon/make-icon.swift` also writes a 1024 × 1024 opaque
+  iPad icon (the Mac icon's plate and artwork, filling the square) into
+  `packaging/ios/Assets.xcassets`. The Xcode project compiles the catalog
+  (`ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`) and `bundle-simulator.sh` runs `actool`
+  itself. The Mac `.icns` came out byte-identical. Seen on the simulator's home screen;
+  installed on the iPad.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.
