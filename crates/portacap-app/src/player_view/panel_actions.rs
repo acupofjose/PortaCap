@@ -215,6 +215,7 @@ pub(super) mod tests {
     use crate::platform::FAKE_DEVICE_ID;
     use display_geometry::{AspectOverride, ScalingMode};
     use fake_capture::Scenario;
+    use futures::channel::mpsc::unbounded;
     use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, Window, WindowHandle};
     use gpui_kit::base::Root;
 
@@ -228,7 +229,8 @@ pub(super) mod tests {
         view: Entity<PlayerView>,
     }
 
-    /// Opens a view on the fake devices, silent, saving to a temporary file.
+    /// Opens a view on the fake devices, silent, saving to a temporary file. Frames arrive but
+    /// do not wake the view (see `ignore_frame_wake_ups`).
     pub(in crate::player_view) fn open_view(
         cx: &mut TestAppContext,
         name: &str,
@@ -250,12 +252,23 @@ pub(super) mod tests {
         let mut view = None;
         let window = cx.add_window(|window, cx| {
             let player = cx.new(|cx| PlayerView::new(settings, Some(Scenario::Normal), window, cx));
+            // Before capture starts, which happens once the executor runs.
+            player.update(cx, |player, _| ignore_frame_wake_ups(player));
             view = Some(player.clone());
             Root::new(player, window, cx)
         });
         cx.run_until_parked();
         let view = view.expect("the window built its view");
         (TestPlayer { window, view }, path)
+    }
+
+    /// Makes captured frames stop waking the view, so only a test's own steps cause drawing;
+    /// each drawing still takes the newest frame. With wake-ups, a machine that draws more
+    /// slowly than the fake device delivers always has another one waiting and
+    /// `run_until_parked` never returns: the Windows CI job hung for two hours that way.
+    fn ignore_frame_wake_ups(view: &mut PlayerView) {
+        // The receiver is dropped at once, so every wake-up sent from now on goes nowhere.
+        view.wake_video = unbounded().0;
     }
 
     pub(in crate::player_view) fn update<R>(
@@ -467,7 +480,9 @@ pub(super) mod tests {
         visual.simulate_mouse_up(drop, MouseButton::Left, Modifiers::default());
         let mut visual = draw(&player, cx);
         let moved = visual.debug_bounds("stats-overlay").expect("stats drawn");
-        assert!((moved.origin.x - (start.origin.x - px(300.0))).abs() < px(1.0), "{moved:?}");
+        // The box hangs from its right edge and is as wide as its text, which changes while
+        // video plays, so its left edge says nothing about where it was dropped.
+        assert!((moved.right() - (start.right() - px(300.0))).abs() < px(1.0), "{moved:?}");
         assert!((moved.origin.y - (start.origin.y + px(200.0))).abs() < px(1.0), "{moved:?}");
 
         let text = std::fs::read_to_string(&path).expect("settings were written");
