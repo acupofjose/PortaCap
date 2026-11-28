@@ -411,7 +411,7 @@ Step four, the rest (2026-11-27):
   the spec's goal of at most one display frame of added delay, so it is **off unless switched
   on** (Settings › Picture › Experimental), and Windows only.
 - **Two sources** of in-between pictures: NVIDIA frame generation when the user points PortaCap
-  at its runtime, and otherwise a stand-in in which the video surface mixes the two
+  at its runtime or has PortaCap download it, and otherwise a stand-in in which the video surface mixes the two
   neighbouring pictures half and half, on the graphics card. AMD cards are left for later (no
   card to test with).
 - **Delay:** a picture in between needs the one after it. On arrival of a new picture the screen
@@ -439,9 +439,29 @@ Step four, the rest (2026-11-27):
   renderer inside the card would save the copies and is not done.
 - **Nothing of NVIDIA's is shipped.** Its licence does not allow the runtime in a public
   repository, and distributing it with an app carries conditions the project does not meet. The
-  user installs it and chooses the folder holding its libraries; PortaCap loads them from that
-  folder only, while it runs. The declarations follow NVIDIA's MIT-licensed headers
-  (`crates/nvidia-frame-generation/LICENSE-NVIDIA-HEADERS`).
+  user installs it and chooses the folder holding its libraries, or has PortaCap download it;
+  PortaCap loads the libraries from that one folder only, while it runs. The declarations follow
+  NVIDIA's MIT-licensed headers (`crates/nvidia-frame-generation/LICENSE-NVIDIA-HEADERS`).
+- **Download from inside the app** (owner's request, 2026-11-28): the user's own computer
+  fetches NVIDIA's `nvidia-vfx` package from NVIDIA's package index
+  (<https://pypi.nvidia.com/nvidia-vfx/>); PortaCap hosts and passes on nothing.
+  - It starts only after the user has switched on that they accept NVIDIA's terms; the sheet
+    links the three licence texts, and the copies inside the package are kept with the
+    libraries. NVIDIA's pages as read on 2026-11-28 say nothing about an app starting the
+    download, for or against; this has not had a legal review.
+  - One version, 0.2.0.0, the one PortaCap was tried with. Its address, size and SHA-256 are
+    fixed in the code, so nothing else is ever unpacked or loaded. A newer version needs a code
+    change.
+  - The card decides whether it is offered. DirectX gives each card's PCI device number, whose
+    block says the chip generation: Ada and Blackwell (RTX 40 and 50) are suggested, older
+    cards and other makers are not offered it, newer numbers may try. A driver older than
+    570.65 is pointed out.
+  - Windows' own `curl.exe` and `tar.exe` transfer and unzip, as the update check does. The
+    transfer comes through a pipe, so curl stops when PortaCap does, and an interrupted
+    download carries on later.
+  - Files go to `%LOCALAPPDATA%\PortaCap\nvidia\<version>`: only the libraries and licence
+    texts, about 563 MB. The downloaded file is deleted afterwards. Nothing removes the folder
+    again; the user can delete it.
 - **Two traps**, found by running it: the effect needs a CUDA stream before it loads, and it
   keeps the address of each image description it is given, although the header says it copies
   it. A moved description makes the run fail with "pixel format is not accommodated".

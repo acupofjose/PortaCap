@@ -10,6 +10,7 @@ use capture_core::{ModeChange, ModeChoice, ModeOptions, apply_mode_change, mode_
 use gpui::{App, Context, PathPromptOptions};
 
 use super::PlayerView;
+use crate::nvidia_setup::NvidiaSetupView;
 use crate::platform;
 use crate::settings::SavedModeSetting;
 use crate::settings_sheet::{DeviceRow, PanelAction, PanelData};
@@ -66,7 +67,15 @@ impl PlayerView {
             show_stats: self.show_stats,
             show_status_bar: self.settings.show_status_bar,
             details: self.detail_sections(),
+            nvidia_setup: self.nvidia_setup_view(),
         }
+    }
+
+    /// The NVIDIA download area, shown while no folder of NVIDIA's files is in use.
+    fn nvidia_setup_view(&self) -> Option<NvidiaSetupView> {
+        let is_wanted = platform::CAN_MIX_PICTURES
+            && (self.settings.nvidia_runtime_folder.is_none() || self.nvidia_setup.is_installing());
+        is_wanted.then(|| self.nvidia_setup.view())
     }
 
     /// Carries out one click in the settings sheet.
@@ -85,6 +94,13 @@ impl PlayerView {
             PanelAction::ToggleFrameGeneration => self.toggle_frame_generation(cx),
             PanelAction::ChooseNvidiaFolder => Self::choose_nvidia_folder(cx),
             PanelAction::ForgetNvidiaFolder => self.set_nvidia_folder(None, cx),
+            PanelAction::OpenNvidiaLicence(index) => Self::open_nvidia_licence(index, cx),
+            PanelAction::ToggleNvidiaLicenceAccepted => {
+                self.nvidia_setup.toggle_licence_accepted();
+            }
+            PanelAction::DownloadNvidiaRuntime => self.download_nvidia_runtime(cx),
+            PanelAction::CancelNvidiaDownload => self.nvidia_setup.cancel(),
+            PanelAction::UseDownloadedNvidiaRuntime => self.use_downloaded_nvidia_runtime(cx),
             PanelAction::ToggleMute => self.toggle_mute_now(cx),
             PanelAction::ChangeVolume(step) => self.change_volume(step.clamp(-1.0, 1.0), cx),
             PanelAction::ChangeAvOffset(step_ms) => self.change_av_offset(step_ms, cx),
@@ -651,6 +667,35 @@ pub(super) mod tests {
 
         click(&player, cx, PanelAction::ToggleFrameGeneration);
         assert!(!is_running(&player, cx));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[gpui::test]
+    fn the_picture_tab_draws_every_stage_of_the_nvidia_download(cx: &mut TestAppContext) {
+        use crate::nvidia_setup::{DownloadOffer, tests::offered_setup};
+        let (player, path) = open_view(cx, "nvidia-download");
+        update(&player, cx, |view, _, cx| {
+            view.nvidia_setup = offered_setup();
+            view.set_settings_open(true);
+            let content = view.settings_sheet_content(cx);
+            content.update(cx, |sheet, cx| sheet.show_tab(SettingsTab::Picture, cx));
+        });
+        let offer = |player: &TestPlayer, cx: &mut TestAppContext| {
+            read(player, cx, PlayerView::panel_data).nvidia_setup.expect("shown").offer
+        };
+        draw(&player, cx);
+        let waiting = DownloadOffer::Available { is_licence_accepted: false };
+        assert_eq!(offer(&player, cx), waiting);
+
+        click(&player, cx, PanelAction::ToggleNvidiaLicenceAccepted);
+        draw(&player, cx);
+        assert_eq!(offer(&player, cx), DownloadOffer::Available { is_licence_accepted: true });
+
+        // Marks an installation as running without starting one: a test must not download.
+        update(&player, cx, |view, _, _| assert!(view.nvidia_setup.begin().is_some()));
+        draw(&player, cx);
+        assert!(matches!(offer(&player, cx), DownloadOffer::Installing { .. }));
         let _ = std::fs::remove_file(path);
     }
 

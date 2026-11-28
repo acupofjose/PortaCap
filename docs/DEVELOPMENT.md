@@ -68,7 +68,7 @@ apps read capture devices. To see the prompt again:
 | `crates/signal-probe` | vendor HDMI input timing (allow-list, read-only; D-007) |
 | `crates/capture-macos` | AVFoundation capture (the only `unsafe` capture code) |
 | `crates/capture-windows` | Media Foundation capture and Windows services (D-018) |
-| `crates/nvidia-frame-generation` | frame generation through NVIDIA's runtime (Windows, D-020) |
+| `crates/nvidia-frame-generation` | frame generation through NVIDIA's runtime, and the download that fetches it (Windows, D-020) |
 | `crates/audio-passthrough` | audio streams via cpal (CoreAudio, WASAPI) |
 | `crates/portacap-app` | the GPUI app |
 | `docs/` | spec, decisions, status, latency log |

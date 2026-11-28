@@ -1,6 +1,6 @@
 [package]
 name = "nvidia-frame-generation"
-description = "Frame generation for PortaCap on NVIDIA graphics cards, through the Video Effects runtime the user installs (D-020)."
+description = "Frame generation for PortaCap on NVIDIA graphics cards, through NVIDIA's Video Effects runtime, which the user installs or has the app download (D-020)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,9 +11,16 @@ publish.workspace = true
 capture-core.workspace = true
 thiserror.workspace = true
 
-# Only for loading the runtime's libraries; NVIDIA's functions are declared in this crate.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }
+# Checks that a download is the expected file.
+sha2.workspace = true
+# For listing graphics cards and loading the runtime's libraries; NVIDIA's functions are
+# declared in this crate.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
+    "Win32_System_LibraryLoader",
+] }
 
 [lints]
 workspace = true

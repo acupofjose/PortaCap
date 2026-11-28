@@ -242,6 +242,24 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   once per launch and otherwise shows help (`capture_core::PermissionStep`, tested). A real
   run on the fix branch logged two permission lines. **Not checked:** the new help message by
   eye.
+- 2026-11-28, Windows, **NVIDIA download from inside the app** (D-020; same PC, RTX 5070,
+  driver 621.01). `fmt`, `clippy -D warnings`, the workspace tests and the licence list check
+  pass; the installer is tested with small stand-in packages read from disk. Run through the
+  installer, a copy of NVIDIA's real package already on this PC matched the fixed SHA-256 and
+  unpacked; the ignored NVIDIA tests pass with those files. NVIDIA's address answered a headers
+  request with the expected size. In the app (release build, fake device, a test download
+  folder): the card line named the RTX 5070; the offer showed size, licence links and a greyed
+  **Download and install**, which did nothing when clicked; with files already in the folder,
+  **Use the downloaded NVIDIA files** put them to use and the NVIDIA card made in-between
+  pictures. **Not checked:** a real download from NVIDIA through the app, its progress and
+  Cancel on screen, accepting the licence and the links by hand, a failed download on screen,
+  quitting during a download, a clean PC, other cards or drivers, and compiling on macOS or
+  Linux.
+- 2026-11-28, user run, **real NVIDIA download through the app** (same PC, release build of the
+  tree above): the user ran it and reported that it works. Seen afterwards on disk: 18
+  libraries in `%LOCALAPPDATA%\PortaCap\nvidia\0.2.0.0\nvvfx\libs`, no partial download left,
+  and the settings pointing at that folder. **Not reported:** which steps were tried, such as
+  Cancel and carrying on, and what was on screen.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.

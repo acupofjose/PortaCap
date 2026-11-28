@@ -64,18 +64,27 @@ them. It needs a screen that refreshes about twice as often as the game draws (1
 a 60 fps game). The stats overlay (Tab) says whether it is acting and, if not, why.
 
 On its own the extra picture is a blend of its two neighbours, which looks like a short
-cross-fade. With an NVIDIA RTX 40 or 50 series card, NVIDIA's frame generation can make it
-instead:
+cross-fade. With an NVIDIA RTX 40 or 50 series card and driver 570.65 or later, NVIDIA's frame
+generation can make it instead. PortaCap can get NVIDIA's files for you. In Settings › Picture:
 
-1. Install NVIDIA's Video Effects runtime, under NVIDIA's own licence. PortaCap has been tried
-   with the one inside NVIDIA's `nvidia-vfx` Python package (version 0.2.0.0), whose libraries
-   are in its `nvvfx\libs` folder.
-2. In Settings › Picture, press **Choose NVIDIA folder…** and pick the folder that holds
-   `NVVideoEffects.dll`.
+1. Check the line naming your graphics card. It says whether the download suits it.
+2. Open and read NVIDIA's licence texts from the links, then switch on **I accept NVIDIA's
+   licence terms**.
+3. Press **Download and install**. It fetches 436 MB straight from NVIDIA and unpacks 563 MB
+   into `%LOCALAPPDATA%\PortaCap\nvidia` (keep about 1 GB free). You can cancel; the next try
+   carries on where it stopped.
 
-PortaCap loads the libraries from that folder, so choose only one you installed yourself. If
-NVIDIA frame generation fails, PortaCap shows the plain video and says why; switch **In-between
-pictures** off and on to try again. **Use the blend** forgets the folder.
+PortaCap then uses the files at once. Delete that folder to get the space back.
+
+If you already installed NVIDIA's Video Effects runtime yourself, press **Choose NVIDIA
+folder…** and pick the folder that holds `NVVideoEffects.dll`. PortaCap has been tried with the
+one inside NVIDIA's `nvidia-vfx` Python package (version 0.2.0.0), whose libraries are in its
+`nvvfx\libs` folder. PortaCap loads the libraries from that folder, so choose only one you
+installed yourself.
+
+If NVIDIA frame generation fails, PortaCap shows the plain video and says why; switch
+**In-between pictures** off and on to try again. **Use the blend** forgets the folder; a
+downloaded copy stays and can be picked again with **Use the downloaded NVIDIA files**.
 
 ## Travel tips
 

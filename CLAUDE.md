@@ -15,7 +15,8 @@
   `gpui::surface()`, with no CPU copies of pixel data. On Windows: Media Foundation → one copy
   into `Nv12Image` → `gpui::surface()`, which uploads the planes to the graphics card. Never
   convert pixels on the CPU.
-- NVIDIA frame generation (D-020) loads a runtime the user installs. Never add NVIDIA
+- NVIDIA frame generation (D-020) loads a runtime the user installs, or has the app download
+  from NVIDIA after accepting NVIDIA's licence. Never add NVIDIA
   libraries or models to the repository or the app download, and keep speed or quality
   measurements of them out of the repository and anything public (their licence forbids
   publishing them).
@@ -35,7 +36,7 @@
 | `signal-probe` | vendor HDMI input timing: allow-list, read command, decoding (D-007) | internal only |
 | `capture-macos` | AVFoundation via objc2, and the HID transport for `signal-probe`; all macOS capture `unsafe` lives here | objc2 family, internal |
 | `capture-windows` | Media Foundation via the `windows` crate, same names as `capture-macos`, and the HID transport for `signal-probe`; all its `unsafe` is in Windows-only modules | `windows`, internal |
-| `nvidia-frame-generation` | in-between pictures from NVIDIA's runtime, loaded at run time (D-020); all its `unsafe` is in Windows-only modules | `windows`, `thiserror`, internal |
+| `nvidia-frame-generation` | in-between pictures from NVIDIA's runtime, loaded at run time, and its download (D-020); all its `unsafe` is in Windows-only modules | `windows`, `thiserror`, `sha2`, internal |
 | `audio-passthrough` | cpal streams on their own thread | cpal, rtrb |
 | `portacap-app` | GPUI window, views, settings, shortcuts | gpui, gpui-kit |
 

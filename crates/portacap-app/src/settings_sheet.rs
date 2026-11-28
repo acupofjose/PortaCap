@@ -9,6 +9,7 @@
 
 mod codec_help;
 mod mode_selects;
+mod nvidia_rows;
 
 use capture_core::{ModeChange, ModeOptions};
 use display_geometry::{AspectOverride, ScalingMode};
@@ -29,6 +30,7 @@ use crate::actions::{
     ShowLicenses, ToggleFullScreen,
 };
 use crate::help_text;
+use crate::nvidia_setup::NvidiaSetupView;
 use crate::platform;
 use crate::player_view::PlayerView;
 use mode_selects::ModeSelects;
@@ -69,6 +71,16 @@ pub enum PanelAction {
     ChooseNvidiaFolder,
     /// Stop using NVIDIA's libraries and blend pictures instead.
     ForgetNvidiaFolder,
+    /// Show one of NVIDIA's licence texts, by its place in the list.
+    OpenNvidiaLicence(usize),
+    /// Accept NVIDIA's licence terms, or take that back.
+    ToggleNvidiaLicenceAccepted,
+    /// Download NVIDIA's libraries and use them.
+    DownloadNvidiaRuntime,
+    /// Stop the download.
+    CancelNvidiaDownload,
+    /// Use the libraries downloaded earlier.
+    UseDownloadedNvidiaRuntime,
     /// Mute or unmute.
     ToggleMute,
     /// Change the volume by this fraction (0–1 scale).
@@ -127,6 +139,8 @@ pub struct PanelData {
     pub nvidia_runtime_folder: Option<String>,
     /// Why NVIDIA frame generation has stopped, if it has.
     pub frame_generation_failure: Option<String>,
+    /// Getting NVIDIA's libraries from inside the app, while none are in use.
+    pub nvidia_setup: Option<NvidiaSetupView>,
     /// Output volume, 0–100.
     pub volume_percent: u32,
     /// Whether audio is muted.
@@ -342,6 +356,9 @@ fn frame_generation_section(data: &PanelData, player: &WeakEntity<PlayerView>) -
     if let Some(failure) = &data.frame_generation_failure {
         rows.push(text_line(&help_text::frame_generation_failure(failure)));
     }
+    if let Some(setup) = &data.nvidia_setup {
+        rows.extend(nvidia_rows::rows(setup, player));
+    }
     rows.push(nvidia_folder_buttons(folder.is_some(), player));
     section("Experimental", rows)
 }
@@ -350,8 +367,9 @@ fn frame_generation_section(data: &PanelData, player: &WeakEntity<PlayerView>) -
 fn frame_generation_source(nvidia_folder: Option<&str>) -> String {
     match nvidia_folder {
         Some(folder) => format!("Made by your NVIDIA card, with the libraries in {folder}"),
-        None => "Now a simple blend of neighbouring pictures. For NVIDIA frame generation, \
-                 install NVIDIA's Video Effects runtime and choose the folder with its libraries."
+        None => "Now a simple blend of neighbouring pictures. NVIDIA frame generation can make \
+                 them instead, with NVIDIA's Video Effects runtime: download it here, or choose \
+                 its folder if you installed it yourself."
             .to_string(),
     }
 }
@@ -753,6 +771,7 @@ mod tests {
             frame_generation: false,
             nvidia_runtime_folder: None,
             frame_generation_failure: None,
+            nvidia_setup: None,
             volume_percent: 100,
             is_muted: false,
             av_offset_ms: 0,

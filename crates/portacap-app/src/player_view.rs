@@ -30,13 +30,15 @@ use gpui_kit::component::{
 use crate::actions::{self, PLAYER_CONTEXT};
 use crate::capture_control::{self, ActiveCapture, AudioState, StartPlan};
 use crate::help_text;
+use crate::nvidia_setup::NvidiaSetup;
 use crate::overlays;
-use crate::settings::{Settings, WindowSize};
+use crate::settings::{self, Settings, WindowSize};
 use crate::settings_sheet::SettingsSheet;
 use crate::video_view::VideoView;
 
 mod chrome;
 mod input_timing;
+mod nvidia_actions;
 mod panel_actions;
 mod pointer_hiding;
 mod stats_overlay;
@@ -110,6 +112,8 @@ pub struct PlayerView {
     needs_audio_input_refresh: bool,
     /// The settings sheet's content view, kept so it remembers its tab.
     settings_sheet: Option<Entity<SettingsSheet>>,
+    /// Getting NVIDIA's runtime from inside the app.
+    nvidia_setup: NvidiaSetup,
     /// The menus drawn in the title bar, where the system shows no menu bar of its own.
     menu_bar: Option<Entity<AppMenuBar>>,
     /// When the mouse last moved over the window, for hiding the pointer in full screen
@@ -229,6 +233,10 @@ impl PlayerView {
             _activation_watch: activation_watch,
             _focus_lost_watch: focus_lost_watch,
             settings_sheet: None,
+            nvidia_setup: NvidiaSetup::new(
+                &platform::graphics_cards(),
+                settings::nvidia_download_folder(),
+            ),
             menu_bar: actions::HAS_WINDOW_MENU_BAR.then(|| AppMenuBar::new(cx)),
             audio_input_names: Vec::new(),
             needs_audio_input_refresh: false,

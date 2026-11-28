@@ -252,6 +252,20 @@ impl Settings {
     }
 }
 
+/// Where PortaCap puts NVIDIA's files when it downloads them (D-020). Not beside the
+/// settings: hundreds of megabytes do not belong in the roaming folder, which a network may
+/// copy between computers. `None` where the system names no such folder, as on macOS.
+pub fn nvidia_download_folder() -> Option<PathBuf> {
+    nvidia_download_folder_from(|name| std::env::var_os(name))
+}
+
+/// [`nvidia_download_folder`] with the environment passed in as `variable`.
+fn nvidia_download_folder_from(variable: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    // An empty value would make a path relative to wherever the app was started from.
+    let local_data = variable("LOCALAPPDATA").filter(|value| !value.is_empty())?;
+    Some(PathBuf::from(local_data).join("PortaCap").join("nvidia"))
+}
+
 /// Where settings live. `PORTACAP_SETTINGS_PATH` overrides it, so tests and
 /// experiments never touch the real file.
 fn settings_path() -> Option<PathBuf> {
@@ -403,6 +417,15 @@ mod tests {
         let expected = "/Users/player/Library/Application Support/PortaCap/settings.json";
         assert_eq!(path, Some(PathBuf::from(expected)));
         assert_eq!(settings_path_from(environment(&[])), None);
+    }
+
+    #[test]
+    fn nvidia_files_go_under_local_app_data() {
+        let variables = [("LOCALAPPDATA", "local"), ("APPDATA", "roaming")];
+        let folder = nvidia_download_folder_from(environment(&variables));
+        assert_eq!(folder, Some(PathBuf::from("local").join("PortaCap").join("nvidia")));
+        assert_eq!(nvidia_download_folder_from(environment(&[("LOCALAPPDATA", "")])), None);
+        assert_eq!(nvidia_download_folder_from(environment(&[])), None);
     }
 
     #[test]

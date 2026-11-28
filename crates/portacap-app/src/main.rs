@@ -21,6 +21,7 @@ mod help_menu;
 mod help_text;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod in_between;
+mod nvidia_setup;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod overlays;
 #[cfg(any(target_os = "macos", target_os = "windows"))]

@@ -11,11 +11,12 @@ pub use capture_macos::*;
 pub use capture_windows::*;
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use capture_core::{CaptureDevice, MakerThread, UsbSpeed, VendorTiming};
 #[cfg(target_os = "windows")]
 use capture_core::{InBetweenMaker, MakerError};
+use nvidia_frame_generation::{GraphicsCard, InstallError, InstallProgress};
 
 /// The HDMI input timing of `device`, read through its chip's factory HID interface, if the
 /// model is on `signal-probe`'s tested list and the reading makes sense. Blocks for the HID
@@ -110,6 +111,57 @@ pub fn nvidia_folder_problem(folder: &Path) -> Option<String> {
 #[cfg(target_os = "macos")]
 pub fn nvidia_folder_problem(_folder: &Path) -> Option<String> {
     None
+}
+
+/// The computer's graphics cards, to suggest the right NVIDIA download.
+#[cfg(target_os = "windows")]
+pub fn graphics_cards() -> Vec<GraphicsCard> {
+    nvidia_frame_generation::graphics_cards()
+}
+
+/// NVIDIA frame generation is not offered on macOS, so no card is looked for.
+#[cfg(target_os = "macos")]
+pub fn graphics_cards() -> Vec<GraphicsCard> {
+    Vec::new()
+}
+
+/// The folder of NVIDIA libraries PortaCap downloaded into `download_folder` earlier.
+#[cfg(target_os = "windows")]
+pub fn downloaded_nvidia_runtime(download_folder: &Path) -> Option<PathBuf> {
+    let package = &nvidia_frame_generation::RUNTIME_PACKAGE;
+    nvidia_frame_generation::installed_library_folder(download_folder, package)
+}
+
+/// NVIDIA frame generation is not offered on macOS, so nothing is ever downloaded.
+#[cfg(target_os = "macos")]
+pub fn downloaded_nvidia_runtime(_download_folder: &Path) -> Option<PathBuf> {
+    None
+}
+
+/// Downloads NVIDIA's runtime into `download_folder` and returns the folder of libraries.
+/// Blocks for as long as that takes: call it on a thread of its own.
+///
+/// # Errors
+/// Returns why it stopped.
+#[cfg(target_os = "windows")]
+pub fn install_nvidia_runtime(
+    download_folder: &Path,
+    progress: &InstallProgress,
+) -> Result<PathBuf, InstallError> {
+    let package = &nvidia_frame_generation::RUNTIME_PACKAGE;
+    nvidia_frame_generation::install_runtime(package, download_folder, progress)
+}
+
+/// NVIDIA frame generation is not offered on macOS.
+///
+/// # Errors
+/// Always returns an error.
+#[cfg(target_os = "macos")]
+pub fn install_nvidia_runtime(
+    _download_folder: &Path,
+    _progress: &InstallProgress,
+) -> Result<PathBuf, InstallError> {
+    Err(InstallError::Download("not offered on macOS".to_string()))
 }
 
 /// NVIDIA's frame generator working on captured frames.
