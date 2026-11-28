@@ -15,21 +15,14 @@ use capture_core::{CaptureDevice, UsbSpeed, VendorTiming};
 /// The HDMI input timing of `device`, read through its chip's factory HID interface, if the
 /// model is on `signal-probe`'s tested list and the reading makes sense. Blocks for the HID
 /// transfers, so call it from a background thread.
-#[cfg(target_os = "windows")]
 pub fn read_hdmi_input(device: &CaptureDevice) -> Option<VendorTiming> {
     if !is_hdmi_input_readable(device) {
         return None;
     }
-    let mut channel = capture_windows::HidChannel::open(&device.unique_id)?;
+    let mut channel = HidChannel::open(&device.unique_id)?;
     signal_probe::read_input_timing(device.usb_ids, &mut channel)
         .inspect_err(|error| tracing::debug!(%error, "no HDMI input timing"))
         .ok()
-}
-
-/// Reading the HDMI input is not written for macOS, so nothing is sent to the device.
-#[cfg(target_os = "macos")]
-pub fn read_hdmi_input(_device: &CaptureDevice) -> Option<VendorTiming> {
-    None
 }
 
 /// Whether `device` is a model whose HDMI input PortaCap reads.

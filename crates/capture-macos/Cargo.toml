@@ -1,6 +1,6 @@
 [package]
 name = "capture-macos"
-description = "AVFoundation capture for PortaCap: device discovery, hot-plug, format query, capture sessions and the synthetic test source."
+description = "AVFoundation capture for PortaCap: device discovery, hot-plug, format query, capture sessions and the synthetic test source, and the HID transport for signal-probe."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 capture-core.workspace = true
 fake-capture.workspace = true
+signal-probe.workspace = true
 tracing.workspace = true
 
 # Everything Apple-specific only exists on macOS. On other systems this crate

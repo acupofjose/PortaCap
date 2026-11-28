@@ -9,10 +9,11 @@
 //! timing through it.
 //!
 //! This crate holds the protocol and the decoding, without any system calls: the app's
-//! platform backend implements [`RegisterChannel`] (Windows only so far).
+//! platform backend implements [`RegisterChannel`].
 //!
 //! Rules (also in CLAUDE.md and D-007):
-//! - Only devices that [`supported_probe`] calls readable are touched.
+//! - Only devices that [`supported_probe`] calls readable are touched, and on them only the
+//!   interface that [`is_factory_interface`] accepts.
 //! - Only read commands. [`ReadRequest`] cannot hold anything else, and no code builds a
 //!   write command. The same interface can write flash, which could brick the stick.
 //! - Any failure is logged and the app shows the HDMI input as unknown.
@@ -34,6 +35,10 @@ const TESTED_STICK: UsbIds = UsbIds { vendor_id: 0x345f, product_id: 0x2133 };
 const MS2130_PRODUCT_ID: u16 = 0x2130;
 /// MS2131 product id (MS2130 variant with the same factory interface).
 const MS2131_PRODUCT_ID: u16 = 0x2131;
+/// The vendor-defined HID usage page of the factory interface.
+const FACTORY_USAGE_PAGE: u32 = 0xFF00;
+/// The usage of the factory interface on that page.
+const FACTORY_USAGE: u32 = 0x0001;
 
 /// What we can learn about the HDMI input for a given device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +71,7 @@ impl ProbeSupport {
             ),
             Self::Readable { chip } => format!(
                 "{chip}: HDMI input timing is read through the chip's factory HID interface \
-                 (experimental, read commands only, Windows only so far)."
+                 (experimental, read commands only)."
             ),
         }
     }
@@ -88,6 +93,15 @@ pub fn supported_probe(usb_ids: Option<UsbIds>) -> ProbeSupport {
     }
 }
 
+/// Whether a HID interface describes itself as the factory interface the reader was tested
+/// with. `feature_report_bytes` is the size of its largest feature report, as the system
+/// states it.
+pub fn is_factory_interface(usage_page: u32, usage: u32, feature_report_bytes: u32) -> bool {
+    usage_page == FACTORY_USAGE_PAGE
+        && usage == FACTORY_USAGE
+        && usize::try_from(feature_report_bytes) == Ok(FEATURE_REPORT_BYTES)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +121,14 @@ mod tests {
     fn untested_ms213x_models_are_known_but_left_alone() {
         assert_eq!(probe(0x534d, 0x2130), ProbeSupport::KnownButUntested { chip: "MS2130" });
         assert_eq!(probe(0x534d, 0x2131), ProbeSupport::KnownButUntested { chip: "MS2131" });
+    }
+
+    #[test]
+    fn only_the_tested_factory_interface_is_accepted() {
+        assert!(is_factory_interface(0xFF00, 1, 4096));
+        assert!(!is_factory_interface(0x000C, 1, 4096), "consumer control");
+        assert!(!is_factory_interface(0xFF00, 2, 4096));
+        assert!(!is_factory_interface(0xFF00, 1, 9));
     }
 
     #[test]
