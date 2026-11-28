@@ -1,5 +1,7 @@
 //! Wording of the help screens and notices, using each system's own names for things.
 
+use capture_core::{PacingCounts, PacingState};
+
 /// Shown when frames are black or missing.
 pub const NO_PICTURE_TITLE: &str = "No picture from the console";
 
@@ -44,6 +46,22 @@ pub fn under_delivery_warning(arrival_fps: f64, mode_fps: f64) -> String {
         "This device delivers only {arrival_fps:.0} fps in a {mode_fps:.0} fps mode, so motion \
          will not be smooth. Pick another video mode (V), for example 1920×1080 at 60 fps."
     )
+}
+
+/// The stats overlay's line for frame generation: whether in-between pictures are shown, and
+/// if not, why.
+pub fn frame_generation_line(state: PacingState, counts: PacingCounts) -> String {
+    let status = match state {
+        PacingState::Measuring => "measuring".to_string(),
+        PacingState::Active { source_period_micros } => {
+            let source_fps = 1_000_000.0 / source_period_micros.max(1) as f64;
+            format!("{source_fps:.0} → {:.0} fps", source_fps * 2.0)
+        }
+        PacingState::UnsteadySource => "waiting, source is not steady".to_string(),
+        PacingState::SourceTooSlow => "waiting, under 20 pictures a second".to_string(),
+        PacingState::ScreenTooSlow => "waiting, screen refresh is too slow".to_string(),
+    };
+    format!("in-between {status} · blended {} · cut short {}", counts.blended, counts.cut_short)
 }
 
 /// Shown when camera permission is missing.

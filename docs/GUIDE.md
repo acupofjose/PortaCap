@@ -56,6 +56,14 @@ again; switching it off keeps the mode in use.
 
 `V` still steps through the device's modes one by one, each at its fastest rate.
 
+## In-between pictures (experimental, Windows)
+
+Settings › Picture has an **In-between pictures** switch, off by default. It is a test: between
+two pictures from the console it shows a blend of both, which looks like a short cross-fade, and
+it delays the picture by half the time between them. It needs a screen that refreshes about twice
+as often as the game draws (120 Hz or more for a 60 fps game). The stats overlay (Tab) says
+whether it is acting and, if not, why.
+
 ## Travel tips
 
 - Set the console to **1080p** output. Many sticks tell the console they accept 4K, then

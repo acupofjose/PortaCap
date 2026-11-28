@@ -28,6 +28,7 @@ use crate::actions::{
     CheckForUpdates, HAS_WINDOW_MENU_BAR, Quit, ReportIssue, SHORTCUT_HELP, ShowAbout,
     ShowLicenses, ToggleFullScreen,
 };
+use crate::platform;
 use crate::player_view::PlayerView;
 use mode_selects::ModeSelects;
 
@@ -61,6 +62,8 @@ pub enum PanelAction {
     ToggleCompressedModes,
     /// Highest frame rate worth capturing.
     SetRefreshCeiling(f64),
+    /// Turn frame generation on or off.
+    ToggleFrameGeneration,
     /// Mute or unmute.
     ToggleMute,
     /// Change the volume by this fraction (0–1 scale).
@@ -113,6 +116,8 @@ pub struct PanelData {
     pub allow_compressed_modes: bool,
     /// Frame-rate ceiling for automatic mode choice.
     pub refresh_ceiling_hz: f64,
+    /// Whether frame generation is on.
+    pub frame_generation: bool,
     /// Output volume, 0–100.
     pub volume_percent: u32,
     /// Whether audio is muted.
@@ -293,7 +298,7 @@ fn picture_tab(data: &PanelData, player: &WeakEntity<PlayerView>) -> Vec<AnyElem
         PanelAction::ToggleCompressedModes,
         player,
     );
-    vec![section(
+    let mut sections = vec![section(
         "Picture",
         vec![
             stacked_line(heading("Scaling"), scaling),
@@ -301,7 +306,31 @@ fn picture_tab(data: &PanelData, player: &WeakEntity<PlayerView>) -> Vec<AnyElem
             stacked_line(heading("Highest frame rate"), refresh),
             setting_line("Allow compressed (MJPEG) modes", compressed),
         ],
-    )]
+    )];
+    if platform::CAN_MIX_PICTURES {
+        sections.push(frame_generation_section(data, player));
+    }
+    sections
+}
+
+/// The experimental frame generation switch and what it costs.
+fn frame_generation_section(data: &PanelData, player: &WeakEntity<PlayerView>) -> AnyElement {
+    let frame_generation = switch(
+        "settings-frame-generation",
+        data.frame_generation,
+        PanelAction::ToggleFrameGeneration,
+        player,
+    );
+    section(
+        "Experimental",
+        vec![
+            setting_line("In-between pictures", frame_generation),
+            text_line(
+                "A test: blends neighbouring pictures, and delays the game by half a picture. \
+                 The screen must refresh about twice as often as the game draws.",
+            ),
+        ],
+    )
 }
 
 fn audio_tab(data: &PanelData, player: &WeakEntity<PlayerView>) -> Vec<AnyElement> {
@@ -685,6 +714,7 @@ mod tests {
             aspect: AspectOverride::default(),
             allow_compressed_modes: false,
             refresh_ceiling_hz: 120.0,
+            frame_generation: false,
             volume_percent: 100,
             is_muted: false,
             av_offset_ms: 0,

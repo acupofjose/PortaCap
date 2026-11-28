@@ -40,6 +40,25 @@ pub fn to_gpui_surface(picture: &Nv12Image) -> Option<gpui::Nv12Frame> {
     gpui::Nv12Frame::new(width, height, picture.shared_bytes(), is_full_range)
 }
 
+/// Wraps `newer` for `gpui::surface` with `earlier` mixed in half and half: the in-between
+/// picture of frame generation (D-020). Pictures of different sizes give `newer` alone. Both
+/// are shared, not copied, and the graphics card does the mixing.
+#[cfg(target_os = "windows")]
+pub fn to_mixed_gpui_surface(earlier: &Nv12Image, newer: &Nv12Image) -> Option<gpui::Nv12Frame> {
+    let newer = to_gpui_surface(newer)?;
+    let Some(earlier) = to_gpui_surface(earlier) else { return Some(newer) };
+    Some(newer.mixed_with(&earlier, 0.5))
+}
+
+/// The macOS video surface cannot mix pictures, so this is `newer` alone.
+#[cfg(target_os = "macos")]
+pub fn to_mixed_gpui_surface(
+    _earlier: &PixelBuffer,
+    newer: &PixelBuffer,
+) -> Option<CFRetained<CVPixelBuffer>> {
+    to_gpui_surface(newer)
+}
+
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
     use super::*;
@@ -54,5 +73,23 @@ mod tests {
         assert!(!surface.is_full_range());
         assert!(std::ptr::eq(surface.luma().as_ptr(), picture.luma().as_ptr()));
         assert_eq!(surface.chroma(), picture.chroma());
+    }
+
+    #[test]
+    fn a_mixed_surface_carries_both_pictures() {
+        let picture = |first_byte: u8, width: usize| {
+            let bytes = vec![first_byte; Nv12Image::byte_length(width, 2)];
+            Nv12Image::new(width, 2, bytes.into()).expect("valid picture")
+        };
+        let (earlier, newer) = (picture(10, 4), picture(20, 4));
+        let surface = to_mixed_gpui_surface(&earlier, &newer).expect("fits a texture");
+        assert!(std::ptr::eq(surface.luma().as_ptr(), newer.luma().as_ptr()));
+        assert!((surface.earlier_share() - 0.5).abs() < f32::EPSILON);
+        let mixed_in = surface.earlier().expect("the earlier picture");
+        assert!(std::ptr::eq(mixed_in.luma().as_ptr(), earlier.luma().as_ptr()));
+        assert_ne!(surface, to_gpui_surface(&newer).expect("fits a texture"));
+
+        let other_size = to_mixed_gpui_surface(&picture(10, 8), &newer).expect("fits a texture");
+        assert!(other_size.earlier().is_none());
     }
 }

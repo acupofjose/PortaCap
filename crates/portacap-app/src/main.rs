@@ -20,6 +20,8 @@ mod help_menu;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod help_text;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
+mod in_between;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod overlays;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod platform;

@@ -55,6 +55,9 @@ pub struct Settings {
     pub allow_compressed_modes: bool,
     /// Highest frame rate worth capturing. 120 suits high-refresh displays.
     pub display_refresh_hz: f64,
+    /// Whether in-between pictures are shown for smoother motion, at the cost of delay
+    /// (experimental, Windows only, D-020).
+    pub frame_generation: bool,
     /// Whether the stats overlay is visible.
     pub show_stats: bool,
     /// Whether the status bar (device, mode, signal, audio) is shown under the picture.
@@ -167,6 +170,7 @@ impl Default for Settings {
             aspect_override: "source".into(),
             allow_compressed_modes: true,
             display_refresh_hz: 120.0,
+            frame_generation: false,
             show_stats: false,
             show_status_bar: true,
             window_size: None,
@@ -282,6 +286,7 @@ mod tests {
         let loaded: Settings = serde_json::from_str(r#"{ "volume": 0.3 }"#).expect("valid json");
         assert!((loaded.volume - 0.3).abs() < f32::EPSILON);
         assert_eq!(loaded.scaling_mode, "fit");
+        assert!(!loaded.frame_generation, "off unless chosen");
     }
 
     #[test]

@@ -99,10 +99,11 @@
      }
 --- gpui-pre-windows-0.3.14/src/directx_renderer/surface.rs
 +++ vendor/gpui-pre-windows/src/directx_renderer/surface.rs
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,296 @@
 +//! PortaCap patch: draws NV12 video surfaces. The two planes are copied into two dynamic
 +//! textures (luma, and interleaved colour at half size) and the pixel shader turns them into
-+//! RGB, so nothing is converted on the CPU. See `surface_fragment` in `shaders.hlsl`.
++//! RGB, so nothing is converted on the CPU. A surface that mixes in an earlier picture uses a
++//! second pair of textures. See `surface_fragment` in `shaders.hlsl`.
 +
 +use anyhow::{Context as _, Result};
 +use gpui::*;
@@ -115,8 +116,8 @@
 +use super::shader_resources::ShaderModule;
 +use super::{PipelineState, create_blend_state, set_pipeline_state, update_batch_start};
 +
-+/// First texture register used by the surface shader: `t4` luma, `t5` colour. `t0` to `t3`
-+/// belong to the other pipelines.
++/// First texture register used by the surface shader: `t4` luma, `t5` colour, then `t6` and
++/// `t7` for the earlier picture. `t0` to `t3` belong to the other pipelines.
 +const FIRST_TEXTURE_SLOT: u32 = 4;
 +/// Sampler register used by the surface shader.
 +const SAMPLER_SLOT: u32 = 1;
@@ -129,7 +130,7 @@
 +    content_mask: ContentMask<ScaledPixels>,
 +    texture_size: [f32; 2],
 +    is_full_range: u32,
-+    _padding: u32,
++    earlier_share: f32,
 +}
 +
 +/// A texture the CPU rewrites for every new picture.
@@ -152,12 +153,15 @@
 +/// Everything needed to draw video surfaces. Recreated with the other pipelines after a lost
 +/// device, which also drops the textures.
 +///
-+/// One set of textures is kept, which suits one video on screen. Several different surfaces
-+/// would still draw correctly, uploading each one every time.
++/// One set of textures is used for a video on screen, and a second one once it mixes in an
++/// earlier picture; each picture is then still uploaded once. Several different surfaces would
++/// still draw correctly, uploading each one every time.
 +pub(super) struct SurfacePipeline {
 +    pipeline: PipelineState<SurfaceInstance>,
 +    sampler: Option<ID3D11SamplerState>,
-+    textures: Option<Nv12Textures>,
++    textures: [Option<Nv12Textures>; 2],
++    /// The set the last drawn picture is in.
++    last_used: usize,
 +}
 +
 +impl SurfacePipeline {
@@ -172,7 +176,8 @@
 +        Ok(Self {
 +            pipeline,
 +            sampler: create_clamping_sampler(device)?,
-+            textures: None,
++            textures: [None, None],
++            last_used: 0,
 +        })
 +    }
 +
@@ -184,13 +189,28 @@
 +        surface: &PaintSurface,
 +    ) -> Result<()> {
 +        let frame = &surface.frame;
-+        let views = self.upload(device, device_context, frame)?;
++        let earlier = frame.earlier();
++        // The earlier picture first: it is usually uploaded already, and keeping its set
++        // leaves the other one for this picture.
++        let earlier_views = match &earlier {
++            Some(earlier) => Some(self.upload(device, device_context, earlier, Some(frame))?),
++            None => None,
++        };
++        let [luma, chroma] = self.upload(device, device_context, frame, earlier.as_ref())?;
++        // Without an earlier picture the shader reads none, but the slots are filled anyway.
++        let [earlier_luma, earlier_chroma] =
++            earlier_views.unwrap_or_else(|| [luma.clone(), chroma.clone()]);
++        let views = [luma, chroma, earlier_luma, earlier_chroma];
 +        let instance = SurfaceInstance {
 +            bounds: surface.bounds,
 +            content_mask: surface.content_mask.clone(),
 +            texture_size: [frame.width() as f32, frame.height() as f32],
 +            is_full_range: u32::from(frame.is_full_range()),
-+            _padding: 0,
++            earlier_share: if earlier.is_some() {
++                frame.earlier_share()
++            } else {
++                0.0
++            },
 +        };
 +        self.pipeline
 +            .update_buffer(device, device_context, &[instance])?;
@@ -214,27 +234,41 @@
 +        Ok(())
 +    }
 +
-+    /// Makes the textures hold `frame` and returns their views, luma first.
++    /// The set that holds `frame`, if one does.
++    fn set_holding(&self, frame: &Nv12Frame) -> Option<usize> {
++        self.textures.iter().position(|textures| {
++            textures
++                .as_ref()
++                .and_then(|textures| textures.uploaded.as_ref())
++                .is_some_and(|uploaded| uploaded.is_same_picture(frame))
++        })
++    }
++
++    /// Makes a set of textures hold `frame` and returns their views, luma first. The set
++    /// holding `keep`, if given, is left alone.
 +    fn upload(
 +        &mut self,
 +        device: &ID3D11Device,
 +        device_context: &ID3D11DeviceContext,
 +        frame: &Nv12Frame,
++        keep: Option<&Nv12Frame>,
 +    ) -> Result<[Option<ID3D11ShaderResourceView>; 2]> {
 +        let (width, height) = (frame.width(), frame.height());
-+        let has_right_size = self
-+            .textures
++        let held_in = self.set_holding(frame);
++        let index = held_in.unwrap_or_else(|| {
++            keep.and_then(|keep| self.set_holding(keep))
++                .map_or(self.last_used, |kept| 1 - kept)
++        });
++        self.last_used = index;
++        let slot = &mut self.textures[index];
++        let has_right_size = slot
 +            .as_ref()
 +            .is_some_and(|textures| textures.width == width && textures.height == height);
 +        if !has_right_size {
-+            self.textures = Some(Nv12Textures::new(device, width, height)?);
++            *slot = Some(Nv12Textures::new(device, width, height)?);
 +        }
-+        let textures = self.textures.as_mut().context("surface textures missing")?;
-+        let is_uploaded = textures
-+            .uploaded
-+            .as_ref()
-+            .is_some_and(|uploaded| uploaded.is_same_picture(frame));
-+        if !is_uploaded {
++        let textures = slot.as_mut().context("surface textures missing")?;
++        if held_in.is_none() {
 +            // Forget the old picture first, so a failed upload is retried.
 +            textures.uploaded = None;
 +            let row_bytes = width as usize;
@@ -364,7 +398,7 @@
 +}
 --- gpui-pre-windows-0.3.14/src/shaders.hlsl
 +++ vendor/gpui-pre-windows/src/shaders.hlsl
-@@ -1370,3 +1370,79 @@
+@@ -1370,3 +1370,98 @@
      color.a *= input.opacity * saturate(0.5 - distance);
      return color;
  }
@@ -380,7 +414,8 @@
 +    Bounds content_mask;
 +    float2 texture_size;
 +    uint is_full_range;
-+    uint pad;
++    // How much of the earlier picture is mixed in; 0 for none.
++    float earlier_share;
 +};
 +
 +struct SurfaceFragmentInput {
@@ -390,11 +425,14 @@
 +    nointerpolation float2 texels_scale: TEXCOORD1;
 +    nointerpolation float2 texture_size: TEXCOORD2;
 +    nointerpolation uint is_full_range: TEXCOORD3;
++    nointerpolation float earlier_share: TEXCOORD4;
 +};
 +
 +StructuredBuffer<Surface> surfaces: register(t1);
 +Texture2D<float> t_luma: register(t4);
 +Texture2D<float2> t_chroma: register(t5);
++Texture2D<float> t_earlier_luma: register(t6);
++Texture2D<float2> t_earlier_chroma: register(t7);
 +SamplerState s_surface: register(s1);
 +
 +SurfaceFragmentInput surface_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
@@ -411,7 +449,21 @@
 +    output.texels_scale = surface.bounds.size / surface.texture_size;
 +    output.texture_size = surface.texture_size;
 +    output.is_full_range = surface.is_full_range;
++    output.earlier_share = surface.earlier_share;
 +    return output;
++}
++
++// Brightness at the input's position, from the nearest texel or filtered smoothly.
++float surface_luma(Texture2D<float> plane, SurfaceFragmentInput input, bool is_nearest) {
++    float luma;
++    if (is_nearest) {
++        int2 last_texel = int2(input.texture_size) - 1;
++        int2 texel = clamp(int2(input.texture_position * input.texture_size), int2(0, 0), last_texel);
++        luma = plane.Load(int3(texel, 0));
++    } else {
++        luma = plane.SampleLevel(s_surface, input.texture_position, 0.0);
++    }
++    return luma;
 +}
 +
 +float4 surface_fragment(SurfaceFragmentInput input): SV_Target {
@@ -422,15 +474,16 @@
 +    float2 scale_rounded = round(input.texels_scale);
 +    bool is_whole_multiple = all(scale_rounded >= 1.0) &&
 +                             all(abs(input.texels_scale - scale_rounded) < 0.01);
-+    float luma;
-+    if (is_whole_multiple) {
-+        int2 last_texel = int2(input.texture_size) - 1;
-+        int2 texel = clamp(int2(input.texture_position * input.texture_size), int2(0, 0), last_texel);
-+        luma = t_luma.Load(int3(texel, 0));
-+    } else {
-+        luma = t_luma.SampleLevel(s_surface, input.texture_position, 0.0);
++    float luma = surface_luma(t_luma, input, is_whole_multiple);
++    float2 chroma = t_chroma.SampleLevel(s_surface, input.texture_position, 0.0);
++    if (input.earlier_share > 0.0) {
++        float earlier_luma = surface_luma(t_earlier_luma, input, is_whole_multiple);
++        float2 earlier_chroma =
++            t_earlier_chroma.SampleLevel(s_surface, input.texture_position, 0.0);
++        luma = lerp(luma, earlier_luma, input.earlier_share);
++        chroma = lerp(chroma, earlier_chroma, input.earlier_share);
 +    }
-+    float2 chroma = t_chroma.SampleLevel(s_surface, input.texture_position, 0.0) - 128.0 / 255.0;
++    chroma -= 128.0 / 255.0;
 +
 +    // BT.601. Video range stretches brightness by 255 / 219 from 16 and colour by
 +    // 255 / 224.

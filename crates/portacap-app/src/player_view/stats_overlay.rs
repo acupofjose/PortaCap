@@ -40,7 +40,7 @@ impl PlayerView {
         } else {
             CursorStyle::OpenHand
         };
-        let panel = overlays::stats_panel(self.stats_lines());
+        let panel = overlays::stats_panel(self.stats_lines(cx));
         #[cfg(test)]
         let panel = panel.debug_selector(|| "stats-overlay".to_string());
         let panel = panel

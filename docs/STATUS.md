@@ -164,6 +164,27 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
 - 2026-11-27, Windows, **1440p and 4K mode frame rates** (same PC and stick; release build of 5d58abe; PlayStation 5 sending 2560×1440 at 59.94 Hz; muted unattended runs of 25 s with a saved mode, the first 5 s left out; each mode twice). Arriving fps (medians): 1440p NV12 at 60 → 59.7-59.9; 1440p NV12 at 120 → 120.0, about 59.7 of them different pictures; 4K NV12 at 30 → 30.0; 4K NV12 at 60 → 58.2-58.5; saved MJPEG modes (1440p60 → 59.2-59.9, 4K30 → 30.0, 4K60 → 58.0-58.5) streamed as NV12 with the "Device chose a different mode" notice. At most one lost picture per run. Audio underruns 0-6 per run, except 91 in one 4K30 MJPEG run (6 in the repeat). **Not checked:** the picture by eye, a 4K source, a 120 Hz source.
 - 2026-11-27, Windows, **unplug/replug and a 4K console test** (same PC and stick; release build of 5d58abe; one 77 s session, automatic mode, 2560×1440 NV12 at 120). `hwtest hotplug` rules: **PASS**. The card left twice (about 8 s and 6.5 s); each time video and audio restarted by themselves about 5 s after it reappeared, `Exact`. The user confirmed both were cable pulls, the second while the console was on 4K. Found: after each restart the audio buffer began near 106 ms (12-19 ms in the first start) and fell about 1 ms per second; while disconnected after the second loss the stats line showed `audio_buffer_ms=2482000.0`. Found: during the console's 4K step the HDMI input read **1920×2160** at 59.95 Hz, so automatic mode used 1440p. Likely the reader does not allow for 4K 60 Hz being sent with half the horizontal timing (4:2:0); not proven. Frames kept arriving (120 fps, about 58 different pictures, not black). **Not checked:** the picture or sound by eye and ear, following into a 4K mode.
 - 2026-11-27, **half-width 4K reading fixed in code** (D-007): 1920×2160 and 2048×2160 are now reported as 3840×2160 and 4096×2160. A unit test with halved standard timings failed before the change and passes after it. Then checked on the stick (same PC; release build of 5d58abe plus this fix; PlayStation 5 switched from 1440p to 2160p): the input read 3840×2160 at 59.95 Hz, capture changed to 3840×2160 NV12 at 60 (`Exact`) about 4 s after the picture was interrupted, and the user reported that the picture looked right. About 12 s of steady play at 59.9 fps arriving, 0 audio underruns, 14 lost pictures (all in the last 5 s before quitting), no under-delivery warning. The app was quit about 17 s after the change. **Not checked:** changing back from 4K, sound at 4K by ear, a longer session, 4K at 30 Hz, 4096×2160.
+- 2026-11-27, Windows, **in-between pictures, first step** (D-020; off by default; a blend stands
+  in for a generator). `fmt`, `clippy -D warnings` and the workspace tests pass, and the changed
+  video shader compiles with `fxc`. **Not checked:** a real device, and anything on macOS (not
+  compiled).
+- 2026-11-28, Windows, **in-between pictures on screen with the fake device** (release build of
+  a02bf22 plus the step above; 143 Hz screen, RTX 5070; setting on; one 10 s run each).
+  `30in60`: 280 of about 300 new pictures got an in-between one, 0 cut short, 0 lost pictures,
+  arrival→draw p95 20.3 ms (includes the hold); a capture of the window showed the half-and-half
+  mix on the changing counter block and the edge of the sweeping bar. `normal`: only 418 of
+  about 600, 0 cut short, 32 lost pictures, and the pacer reported an unsteady source at the end.
+  The fake device itself is uneven on Windows (see the 2026-11-27 entry): timed without a
+  window, its frames came about 16 ms or 29-32 ms apart, with 459-477 of 599 gaps within a
+  quarter of 16.7 ms. Waiting with `thread::sleep` instead of `recv_timeout` put all 599 within
+  it in a throwaway program.
+- 2026-11-28, Windows, **fake device timing fixed** (`fake-capture`'s loop now waits with
+  `thread::sleep`), and the two runs above repeated (same PC and settings, release build).
+  `normal`: 605 of about 610 new pictures got an in-between one, 0 cut short, 0 lost pictures,
+  jitter 0.48 ms, arrival→draw p95 13.3 ms. `30in60`: 301 of about 305, 0 cut short, 0 lost,
+  jitter 0.41 ms, p95 20.7 ms. Both p95 figures include the hold. `fmt`, clippy and the workspace
+  tests pass. **Not checked:** how the motion looks to the eye, the same runs with the setting
+  off, the underruns and audio over a longer run, and the fake device on macOS since the change.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.

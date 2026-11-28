@@ -16,6 +16,16 @@ use crate::{ColourRange, FourCc, LumaPlane, LumaSummary};
 /// so a broken frame never reads as "no picture".
 const UNREADABLE_FRAME: LumaSummary = LumaSummary { is_blank: false, fingerprint: 0 };
 
+/// Every how many pixels, across and down, [`Nv12Image::is_new_picture_after`] looks. For
+/// 1080p that is about 130,000 samples, well under a millisecond.
+const CHANGE_SAMPLE_STEP: usize = 4;
+
+/// Mean brightness change, in tenths of a level, above which a picture is new rather than a
+/// repeat. A capture stick's repeats of a picture are not byte-identical: on an MS2130 they
+/// differed by up to about 0.9 levels, while new pictures of a moving game usually differed by
+/// more than 1.5. A very small change therefore counts as a repeat.
+const REPEAT_LIMIT_TENTHS: u64 = 12;
+
 /// An NV12 picture with tightly packed planes: `width * height` luma bytes, then
 /// `width * height / 2` bytes of interleaved Cb, Cr pairs. Cloning only bumps a reference
 /// count, so the UI and the capture thread can share it.
@@ -115,6 +125,27 @@ impl Nv12Image {
         &self.bytes[self.width * self.height..]
     }
 
+    /// Whether this picture shows something else than `earlier`, as opposed to being the
+    /// source's repeat of it. Compares brightness at a grid of pixels, allowing for the noise
+    /// between a capture stick's repeats. A picture of another size is always new.
+    pub fn is_new_picture_after(&self, earlier: &Nv12Image) -> bool {
+        if (self.width, self.height) != (earlier.width, earlier.height) {
+            return true;
+        }
+        let rows = self.luma().chunks(self.width).step_by(CHANGE_SAMPLE_STEP);
+        let earlier_rows = earlier.luma().chunks(self.width).step_by(CHANGE_SAMPLE_STEP);
+        let mut total_change = 0_u64;
+        let mut sample_count = 0_u64;
+        for (row, earlier_row) in rows.zip(earlier_rows) {
+            let samples = row.iter().step_by(CHANGE_SAMPLE_STEP);
+            for (&luma, &before) in samples.zip(earlier_row.iter().step_by(CHANGE_SAMPLE_STEP)) {
+                total_change += u64::from(luma.abs_diff(before));
+                sample_count += 1;
+            }
+        }
+        total_change * 10 > sample_count * REPEAT_LIMIT_TENTHS
+    }
+
     /// Whether the picture is black, and its change fingerprint (see [`LumaPlane`]).
     pub fn luma_summary(&self) -> LumaSummary {
         let black_limit = self.colour_range.blank_luma_max();
@@ -181,6 +212,33 @@ mod tests {
         let bytes = picture.shared_bytes();
         assert_eq!(&bytes[..], [7, 7, 7, 7, 128, 129]);
         assert!(std::ptr::eq(bytes.as_ptr(), picture.luma().as_ptr()));
+    }
+
+    /// A 40×40 grey picture with every luma byte set by `luma_at(index)`.
+    fn grey(luma_at: impl Fn(usize) -> u8) -> Nv12Image {
+        let mut bytes: Vec<u8> = (0..40 * 40).map(luma_at).collect();
+        bytes.resize(Nv12Image::byte_length(40, 40), 128);
+        Nv12Image::new(40, 40, bytes.into()).expect("valid 40×40 picture")
+    }
+
+    #[test]
+    fn noise_of_one_level_is_a_repeat() {
+        let picture = grey(|_| 100);
+        assert!(!picture.is_new_picture_after(&picture));
+        assert!(!grey(|_| 101).is_new_picture_after(&picture));
+    }
+
+    #[test]
+    fn a_visible_change_is_a_new_picture() {
+        let picture = grey(|_| 100);
+        assert!(grey(|_| 102).is_new_picture_after(&picture));
+        // A tenth of the picture changing a lot is enough.
+        assert!(grey(|index| if index < 160 { 220 } else { 100 }).is_new_picture_after(&picture));
+    }
+
+    #[test]
+    fn another_size_is_a_new_picture() {
+        assert!(grey(|_| 100).is_new_picture_after(&solid(100, 128, 128)));
     }
 
     #[test]

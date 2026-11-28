@@ -62,6 +62,25 @@ pub fn read_usb_speed(device_unique_id: &str) -> Option<UsbSpeed> {
 /// GPUI then answers with the arrow, because it does not know the app hid it.
 pub const MUST_REPEAT_POINTER_HIDING: bool = cfg!(target_os = "windows");
 
+/// Whether frame generation can be offered: only the Windows video surface can mix two
+/// pictures (D-020).
+pub const CAN_MIX_PICTURES: bool = cfg!(target_os = "windows");
+
+/// Whether `newer` shows something else than `earlier`, and is not just the source's repeat.
+#[cfg(target_os = "windows")]
+pub fn is_new_picture(earlier: &capture_core::Nv12Image, newer: &capture_core::Nv12Image) -> bool {
+    newer.is_new_picture_after(earlier)
+}
+
+/// Frame generation is not offered on macOS, so nothing asks.
+#[cfg(target_os = "macos")]
+pub fn is_new_picture(
+    _earlier: &capture_macos::PixelBuffer,
+    _newer: &capture_macos::PixelBuffer,
+) -> bool {
+    true
+}
+
 /// The operating system and its version, for the About window and bug reports.
 #[cfg(target_os = "macos")]
 pub fn system_description() -> String {

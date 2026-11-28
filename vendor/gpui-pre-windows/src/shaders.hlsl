@@ -1382,7 +1382,8 @@ struct Surface {
     Bounds content_mask;
     float2 texture_size;
     uint is_full_range;
-    uint pad;
+    // How much of the earlier picture is mixed in; 0 for none.
+    float earlier_share;
 };
 
 struct SurfaceFragmentInput {
@@ -1392,11 +1393,14 @@ struct SurfaceFragmentInput {
     nointerpolation float2 texels_scale: TEXCOORD1;
     nointerpolation float2 texture_size: TEXCOORD2;
     nointerpolation uint is_full_range: TEXCOORD3;
+    nointerpolation float earlier_share: TEXCOORD4;
 };
 
 StructuredBuffer<Surface> surfaces: register(t1);
 Texture2D<float> t_luma: register(t4);
 Texture2D<float2> t_chroma: register(t5);
+Texture2D<float> t_earlier_luma: register(t6);
+Texture2D<float2> t_earlier_chroma: register(t7);
 SamplerState s_surface: register(s1);
 
 SurfaceFragmentInput surface_vertex(uint vertex_id: SV_VertexID, uint instance_id: SV_InstanceID) {
@@ -1413,7 +1417,21 @@ SurfaceFragmentInput surface_vertex(uint vertex_id: SV_VertexID, uint instance_i
     output.texels_scale = surface.bounds.size / surface.texture_size;
     output.texture_size = surface.texture_size;
     output.is_full_range = surface.is_full_range;
+    output.earlier_share = surface.earlier_share;
     return output;
+}
+
+// Brightness at the input's position, from the nearest texel or filtered smoothly.
+float surface_luma(Texture2D<float> plane, SurfaceFragmentInput input, bool is_nearest) {
+    float luma;
+    if (is_nearest) {
+        int2 last_texel = int2(input.texture_size) - 1;
+        int2 texel = clamp(int2(input.texture_position * input.texture_size), int2(0, 0), last_texel);
+        luma = plane.Load(int3(texel, 0));
+    } else {
+        luma = plane.SampleLevel(s_surface, input.texture_position, 0.0);
+    }
+    return luma;
 }
 
 float4 surface_fragment(SurfaceFragmentInput input): SV_Target {
@@ -1424,15 +1442,16 @@ float4 surface_fragment(SurfaceFragmentInput input): SV_Target {
     float2 scale_rounded = round(input.texels_scale);
     bool is_whole_multiple = all(scale_rounded >= 1.0) &&
                              all(abs(input.texels_scale - scale_rounded) < 0.01);
-    float luma;
-    if (is_whole_multiple) {
-        int2 last_texel = int2(input.texture_size) - 1;
-        int2 texel = clamp(int2(input.texture_position * input.texture_size), int2(0, 0), last_texel);
-        luma = t_luma.Load(int3(texel, 0));
-    } else {
-        luma = t_luma.SampleLevel(s_surface, input.texture_position, 0.0);
+    float luma = surface_luma(t_luma, input, is_whole_multiple);
+    float2 chroma = t_chroma.SampleLevel(s_surface, input.texture_position, 0.0);
+    if (input.earlier_share > 0.0) {
+        float earlier_luma = surface_luma(t_earlier_luma, input, is_whole_multiple);
+        float2 earlier_chroma =
+            t_earlier_chroma.SampleLevel(s_surface, input.texture_position, 0.0);
+        luma = lerp(luma, earlier_luma, input.earlier_share);
+        chroma = lerp(chroma, earlier_chroma, input.earlier_share);
     }
-    float2 chroma = t_chroma.SampleLevel(s_surface, input.texture_position, 0.0) - 128.0 / 255.0;
+    chroma -= 128.0 / 255.0;
 
     // BT.601. Video range stretches brightness by 255 / 219 from 16 and colour by
     // 255 / 224.

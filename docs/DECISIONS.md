@@ -399,3 +399,27 @@ Step four, the rest (2026-11-27):
   kind of codec the device offers (`capture_core::codec_help`) and recommends the first in
   preference order at the picked size and rate. Automatic mode can still take MJPEG, for
   instance to match the HDMI input's size (D-009).
+
+## D-020 — Frame generation, first step: timing and a stand-in blend
+
+- **Want** (owner's request, 2026-11-27): in-between pictures for smoother motion. This breaks
+  the spec's goal of at most one display frame of added delay, so it is **off unless switched
+  on** (Settings › Picture › Experimental), and Windows only.
+- **This step** builds everything but the generator. In place of a generated picture the video
+  surface mixes the two neighbouring pictures half and half, on the graphics card. A real
+  generator is a later step.
+- **Delay:** a picture in between needs the one after it. On arrival of a new picture the screen
+  shows the in-between one, and the real one half a source period later (8 ms at 60 new
+  pictures a second, 17 ms at 30), rounded to screen refreshes. The latency figure in the stats
+  overlay counts a picture when it is first drawn by itself, so it includes this.
+- **Pacing** (`capture_core::FramePacer`, pure and tested): it acts only while new pictures come
+  at a steady 20 or more a second and the screen refreshes about twice per new picture (60 fps
+  needs about 110 Hz or more; 30 fps needs 60 Hz or more). Otherwise the newest picture is shown.
+  While the setting is on, drawing is paced to the display (D-017), which can add up to one
+  refresh of delay even when the pacer is not acting.
+- **New pictures** are told from repeats by comparing brightness at every fourth pixel
+  (`Nv12Image::is_new_picture_after`), because an MS2130's repeats are not byte-identical and
+  the 144-point fingerprint cannot allow for that. Changes too small to pass the limit are
+  shown as they arrive, without anything in between.
+- **GPUI:** the vendored NV12 surface can mix in an earlier picture; it keeps a second pair of
+  textures for that, and each picture is still uploaded once (`vendor/README.md`).

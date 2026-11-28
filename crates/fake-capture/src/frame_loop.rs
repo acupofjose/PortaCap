@@ -5,6 +5,7 @@
 //! image type is platform-specific (a `CVPixelBuffer` on macOS, plain bytes elsewhere).
 
 use std::sync::mpsc;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::{FrameSchedule, Scenario};
@@ -44,10 +45,12 @@ pub fn run_frame_loop(
             // Drawing is slower than the target rate: skip the backlog, no catch-up burst.
             next_due = now;
         }
-        // `recv_timeout` doubles as the frame pacing sleep and the stop check.
-        match stop_receiver.recv_timeout(next_due.saturating_duration_since(now)) {
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+        // Not `recv_timeout`: on Windows a timed channel wait ends only on a step of the system
+        // timer (about 15.6 ms), so 60 fps came out in bursts and gaps. `sleep` uses a
+        // high-resolution timer there. Measured 2026-11-28.
+        thread::sleep(next_due.saturating_duration_since(now));
+        if stop_receiver.try_recv() != Err(mpsc::TryRecvError::Empty) {
+            return;
         }
         if disappear_after.is_some_and(|limit| started.elapsed() > limit) {
             on_tick(FrameTick::Unplugged);

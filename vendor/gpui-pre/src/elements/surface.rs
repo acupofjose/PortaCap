@@ -14,6 +14,8 @@ use std::sync::Arc;
 /// conversion on the CPU. The planes are tightly packed: `width * height` luma bytes, then
 /// `width * height / 2` bytes of interleaved Cb, Cr pairs. Cloning only bumps a reference
 /// count.
+///
+/// A picture may carry an earlier one of the same size, which the renderer then mixes into it.
 #[cfg(target_os = "windows")]
 #[derive(Clone)]
 pub struct Nv12Frame {
@@ -21,6 +23,8 @@ pub struct Nv12Frame {
     width: u32,
     height: u32,
     is_full_range: bool,
+    earlier: Option<Arc<[u8]>>,
+    earlier_share: f32,
 }
 
 #[cfg(target_os = "windows")]
@@ -43,7 +47,33 @@ impl Nv12Frame {
             width,
             height,
             is_full_range,
+            earlier: None,
+            earlier_share: 0.0,
         })
+    }
+
+    /// This picture with `earlier` mixed into it: `earlier_share` of each pixel (0 to 1) comes
+    /// from `earlier`, the rest from this picture. Returns this picture unchanged if the two
+    /// differ in size or range.
+    pub fn mixed_with(mut self, earlier: &Self, earlier_share: f32) -> Self {
+        let can_mix = (earlier.width, earlier.height) == (self.width, self.height)
+            && earlier.is_full_range == self.is_full_range;
+        if can_mix {
+            self.earlier = Some(Arc::clone(&earlier.bytes));
+            self.earlier_share = earlier_share.clamp(0.0, 1.0);
+        }
+        self
+    }
+
+    /// The earlier picture mixed into this one, on its own, if there is one.
+    pub fn earlier(&self) -> Option<Self> {
+        let bytes = Arc::clone(self.earlier.as_ref()?);
+        Self::new(self.width, self.height, bytes, self.is_full_range)
+    }
+
+    /// How much of the earlier picture is mixed in, from 0 (none) to 1.
+    pub fn earlier_share(&self) -> f32 {
+        self.earlier_share
     }
 
     /// Width in pixels.
@@ -72,6 +102,7 @@ impl Nv12Frame {
     }
 
     /// Whether both are the same picture in memory, so a renderer need not upload it again.
+    /// What is mixed into either does not count.
     pub fn is_same_picture(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.bytes, &other.bytes) && self.is_full_range == other.is_full_range
     }
@@ -80,7 +111,11 @@ impl Nv12Frame {
 #[cfg(target_os = "windows")]
 impl PartialEq for Nv12Frame {
     fn eq(&self, other: &Self) -> bool {
-        self.is_same_picture(other)
+        let has_same_earlier = match (&self.earlier, &other.earlier) {
+            (Some(mine), Some(theirs)) => Arc::ptr_eq(mine, theirs),
+            (mine, theirs) => mine.is_none() && theirs.is_none(),
+        };
+        self.is_same_picture(other) && has_same_earlier && self.earlier_share == other.earlier_share
     }
 }
 

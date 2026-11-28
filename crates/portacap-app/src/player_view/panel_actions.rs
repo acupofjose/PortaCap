@@ -50,6 +50,7 @@ impl PlayerView {
             aspect: video.aspect_override,
             allow_compressed_modes: self.settings.allow_compressed_modes,
             refresh_ceiling_hz: self.settings.display_refresh_hz,
+            frame_generation: self.settings.frame_generation,
             volume_percent: (self.audio_control.volume() * 100.0).round() as u32,
             is_muted: self.audio_control.is_muted(),
             av_offset_ms: self.audio_control.av_offset_ms(),
@@ -72,6 +73,7 @@ impl PlayerView {
             PanelAction::SetAspect(aspect) => self.set_aspect(aspect, cx),
             PanelAction::ToggleCompressedModes => self.toggle_compressed_modes(cx),
             PanelAction::SetRefreshCeiling(hz) => self.set_refresh_ceiling(hz, cx),
+            PanelAction::ToggleFrameGeneration => self.toggle_frame_generation(cx),
             PanelAction::ToggleMute => self.toggle_mute_now(cx),
             PanelAction::ChangeVolume(step) => self.change_volume(step.clamp(-1.0, 1.0), cx),
             PanelAction::ChangeAvOffset(step_ms) => self.change_av_offset(step_ms, cx),
@@ -219,6 +221,16 @@ impl PlayerView {
         self.settings.display_refresh_hz = hz;
         self.settings.save();
         self.restart_active_if_automatic(cx);
+    }
+
+    fn toggle_frame_generation(&mut self, cx: &mut Context<Self>) {
+        let is_on = !self.settings.frame_generation;
+        self.settings.frame_generation = is_on;
+        self.settings.save();
+        self.video_view.update(cx, |video, cx| {
+            video.set_frame_generation(is_on);
+            cx.notify();
+        });
     }
 
     fn restart_active_if_automatic(&mut self, cx: &mut Context<Self>) {
@@ -567,6 +579,28 @@ pub(super) mod tests {
         update(&player, cx, |view, _, _| view.set_settings_open(false));
         draw(&player, cx);
         assert!(!is_paced_mode(&player, cx), "back to on-arrival once the sheet has gone");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[gpui::test]
+    fn frame_generation_is_off_until_switched_on(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "frame-generation");
+        let is_running = |player: &TestPlayer, cx: &mut TestAppContext| {
+            read(player, cx, |view, cx| {
+                view.video_view.read(cx).frame_generation_report().is_some()
+            })
+        };
+        assert!(!is_running(&player, cx));
+
+        click(&player, cx, PanelAction::ToggleFrameGeneration);
+        assert!(is_running(&player, cx));
+        let text = std::fs::read_to_string(&path).expect("settings were written");
+        let saved: Settings = serde_json::from_str(&text).expect("settings parse");
+        assert!(saved.frame_generation);
+
+        click(&player, cx, PanelAction::ToggleFrameGeneration);
+        assert!(!is_running(&player, cx));
         let _ = std::fs::remove_file(path);
     }
 

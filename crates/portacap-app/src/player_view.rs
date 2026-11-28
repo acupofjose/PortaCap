@@ -17,8 +17,8 @@ use fake_capture::Scenario;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FocusHandle, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, Render, Subscription, Window, div, prelude::*,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, IntoElement, MouseButton,
+    MouseMoveEvent, MouseUpEvent, Render, Subscription, Window, div, prelude::*,
 };
 
 use gpui_kit::component::{
@@ -157,12 +157,14 @@ impl PlayerView {
         let frames = FrameMailbox::new();
         let cadence = Arc::new(Mutex::new(CadenceTracker::new()));
         let video_view = cx.new(|_| {
-            VideoView::new(
+            let mut video = VideoView::new(
                 frames.clone(),
                 Arc::clone(&cadence),
                 ScalingMode::from_label(&settings.scaling_mode).unwrap_or_default(),
                 AspectOverride::from_label(&settings.aspect_override).unwrap_or_default(),
-            )
+            );
+            video.set_frame_generation(settings.frame_generation);
+            video
         });
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
@@ -529,7 +531,7 @@ impl PlayerView {
             self.status = None;
         }
         if self.smoke_test_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            for line in self.stats_lines() {
+            for line in self.stats_lines(cx) {
                 tracing::info!(target: "smoke", "{line}");
             }
             cx.quit();
@@ -734,7 +736,7 @@ impl PlayerView {
         Some(help_text::under_delivery_warning(snapshot.arrival_fps, active.report.active_fps))
     }
 
-    fn stats_lines(&self) -> Vec<String> {
+    fn stats_lines(&self, cx: &App) -> Vec<String> {
         let snapshot = self.cadence_snapshot();
         let mut lines = Vec::new();
         if let Some(active) = &self.active {
@@ -760,6 +762,10 @@ impl PlayerView {
             self.skipped_frames(),
             self.lost_pictures(),
         ));
+        let frame_generation = self.video_view.read(cx).frame_generation_report();
+        lines.extend(
+            frame_generation.map(|(state, counts)| help_text::frame_generation_line(state, counts)),
+        );
         let audio = self.audio_control.stats();
         lines.push(format!(
             "audio {} · buffer {:.1} ms · underruns {} · volume {:.0} %{} · offset {:+} ms",

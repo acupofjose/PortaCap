@@ -25,6 +25,8 @@ code as before.
 - `gpui-pre-windows`: `directx_renderer/surface.rs` (new) uploads the two planes and draws
   them; `shaders.hlsl` adds the surface shader (BT.601, full or video range, sharp at
   whole-number scales like the Metal patch); `directx_renderer.rs` and `build.rs` register it.
+- Both: a surface may mix an earlier picture of the same size into the current one, for the
+  in-between pictures of D-020 (`Nv12Frame::mixed_with`).
 
 The full diffs are `docs/patches/gpui-pre-0.3.14-nv12-surface.patch` and
 `docs/patches/gpui-pre-windows-0.3.14-nv12-surface.patch`; apply each from the crate's folder
