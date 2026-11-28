@@ -20,6 +20,10 @@ const PLAUSIBLE_WIDTHS: std::ops::RangeInclusive<u16> = 320..=4096;
 const PLAUSIBLE_HEIGHTS: std::ops::RangeInclusive<u16> = 200..=2400;
 /// Refresh rates a real HDMI signal can have.
 const PLAUSIBLE_REFRESH_HZ: std::ops::RangeInclusive<f64> = 20.0..=250.0;
+/// Sizes that are really 4K pictures counted at half their width. At 50 and 60 Hz, HDMI can
+/// carry 4K as YCbCr 4:2:0, two pixels to a clock tick, and every horizontal count is then half
+/// that of the picture. No source sends these sizes as pictures of their own.
+const HALF_WIDTH_4K_SIZES: [(u16, u16); 2] = [(1920, 2160), (2048, 2160)];
 
 /// The register values one reading is made of.
 #[derive(Debug, Clone, Copy)]
@@ -95,12 +99,20 @@ fn decode(raw: RawTiming) -> Option<VendorTiming> {
     }
     let lines_per_second = LINE_CLOCK_HZ / f64::from(second_period);
     let refresh_hz = lines_per_second / f64::from(raw.vertical_total);
+    let pixels_per_count = pixels_per_horizontal_count(raw.width, raw.height);
+    let pixels_per_line = u32::from(raw.horizontal_total) * pixels_per_count;
     PLAUSIBLE_REFRESH_HZ.contains(&refresh_hz).then(|| VendorTiming {
-        width: u32::from(raw.width),
+        width: u32::from(raw.width) * pixels_per_count,
         height: u32::from(raw.height),
         refresh_hz,
-        pixel_clock_mhz: Some(lines_per_second * f64::from(raw.horizontal_total) / 1e6),
+        pixel_clock_mhz: Some(lines_per_second * f64::from(pixels_per_line) / 1e6),
     })
+}
+
+/// How many picture pixels each of the chip's horizontal counts stands for: 2 for the sizes in
+/// [`HALF_WIDTH_4K_SIZES`], else 1.
+fn pixels_per_horizontal_count(width: u16, height: u16) -> u32 {
+    if HALF_WIDTH_4K_SIZES.contains(&(width, height)) { 2 } else { 1 }
 }
 
 #[cfg(test)]
@@ -177,6 +189,35 @@ mod tests {
         let timing = decode(raw).expect("a timing");
         assert_eq!((timing.width, timing.height), (2560, 1440));
         assert!((timing.refresh_hz - 59.94).abs() < 0.01, "{}", timing.refresh_hz);
+    }
+
+    /// A 4K timing at 59.94 Hz as the chip counts it, with every horizontal value halved. Not
+    /// read from the stick register by register: these are the standard timings, halved. With a
+    /// 4K source the stick reported 1920×2160.
+    fn half_width_4k(width: u16, horizontal_blank: u16) -> RawTiming {
+        RawTiming {
+            width,
+            horizontal_blank,
+            height: 2160,
+            vertical_blank: 90,
+            horizontal_total: width + horizontal_blank,
+            vertical_total: 2250,
+            width_copy: width,
+            height_copy: 2160,
+            line_periods_ticks: [2847, 2847],
+        }
+    }
+
+    #[test]
+    fn restores_the_width_of_a_4k_input_counted_at_half_width() {
+        let timing = decode(half_width_4k(1920, 280)).expect("a timing");
+        assert_eq!((timing.width, timing.height), (3840, 2160));
+        assert!((timing.refresh_hz - 59.94).abs() < 0.02, "{}", timing.refresh_hz);
+        let clock = timing.pixel_clock_mhz.expect("a pixel clock");
+        assert!((clock - 593.4).abs() < 0.2, "{clock}");
+
+        let cinema = decode(half_width_4k(2048, 152)).expect("a timing");
+        assert_eq!((cinema.width, cinema.height), (4096, 2160));
     }
 
     #[test]

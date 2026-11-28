@@ -71,6 +71,10 @@ matched the console's own video information at 2560×1440 and followed it to 192
 - **Trust:** the addresses are reverse-engineered, so a reading is shown only if totals, the
   second copies of the size, the line period and the ranges all agree, and only next to a live
   picture. It is labelled experimental.
+- **Half-width 4K:** with a 4K source the tested stick reported 1920×2160. HDMI can carry 4K at
+  50 and 60 Hz as YCbCr 4:2:0, with two pixels to a clock tick, so a reading of 1920×2160 or
+  2048×2160 is reported with its width and pixel clock doubled. This goes by the size alone:
+  the colour format is not read, because that would need a register not on the list.
 - **Traffic, and why so little:** the chip stops delivering video while it answers. Streaming
   1080p, one register read took about 8 ms and the eight of a full reading about 60 ms, with
   gaps up to 83 ms and about three frames lost per reading; in the app, polling every 2 s
