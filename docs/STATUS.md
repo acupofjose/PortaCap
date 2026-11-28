@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-27, first runs on Windows.
+Last updated: 2026-11-28, HDMI input reading written for macOS.
 
 ## How this code was written
 
@@ -39,7 +39,7 @@ without a Mac**. So:
 | M2 | Live video, mode lock, substitution report, unplug/replug | ✅ | ⚠️ live video `Exact` at 1080p NV12 and a mode lock work on the stick (user-confirmed); unplug/replug not tested |
 | M3 | Audio passthrough, drift correction, MS2109 fix, mute/volume | ✅ (logic tested) | ⚠️ audio passes through on the MS2130 (user-confirmed) after the USB2/USB3 name fix; drift over time, MS2109 fix, A/V sync not measured |
 | M4 | Scaling modes, full screen, HDCP help, saved settings, settings panel | ✅ | ⚠️ settings panel and menu bar seen; full screen, cursor hide and HDCP help not checked |
-| M5 | Inferred source fps (✅ tested); MS2130 HID probe | ⚠️ HDMI input timing read on Windows only (D-007, ✅ tested); USB link speed from IOKit ✅ | ⚠️ USB speed read as USB 3 on the stick; HDMI input read on Windows at 1080p and 1440p |
+| M5 | Inferred source fps (✅ tested); MS2130 HID probe | ⚠️ HDMI input timing read on both systems (D-007, ✅ decoding tested); USB link speed from IOKit ✅ | ⚠️ USB speed read as USB 3 on the stick; HDMI input read on Windows and macOS at 1080p and 1440p |
 | M6 | Bundle, sign, TCC prompts | ✅ script | ⚠️ ad-hoc bundle builds, verifies and launches via LaunchServices; Developer ID signing, notarisation and the TCC prompt text not checked |
 
 ## Settings sheet, title bar and status bar
@@ -98,6 +98,7 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
 - 2026-11-24, Windows port step one (D-018): the app builds for Windows with the fake device only; video drawn as BGRA images converted on the CPU. Checked from the Mac: `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets -- -D warnings` passes, the NV12→BGRA conversion and the Windows fake device have unit tests, and the Mac build, clippy and tests are unchanged. **Not yet run on Windows at all**: no window has been opened there, the GitHub `windows-app` CI job has not run yet, and linking was not tried from the Mac. Real capture, hot-plug, display-awake and pointer hiding are placeholders on Windows.
 - 2026-11-24, Windows port step two (D-018): Media Foundation capture in `capture-windows`: device list and modes, capture into the mailbox as NV12, hot-plug via `CM_Register_Notification`, display kept awake via `SetThreadExecutionState`, MacroSilicon chips preferred when nothing is remembered. Portable parts tested on the Mac (mode grouping, subtype mapping, device-path USB ids, strided NV12 copy, device choice). `cargo clippy --target x86_64-pc-windows-msvc --workspace --all-targets -- -D warnings` passes. **None of it has run on Windows**: no device has been listed or opened, no frame read, hot-plug and display-awake unchecked. Step three (zero-copy DirectX drawing) postponed, see D-018.
 - 2026-11-26, user report: the full-screen pointer stayed visible after switching to another app and back. The view asked the system to hide it only when its own state changed, so it did not ask again. Now the rule applies only to the window in use, and activation changes start it over. Covered by a GPUI test; **not yet checked** in the running app.
+- 2026-11-26, GitHub CI for `e45cdce`, the first run to reach the Windows tests one at a time: the Linux job passed. Windows hung for two hours in `help_menu_opens_about_and_licenses`: fake frames woke the view faster than a slow machine could draw, so the test never went idle (reproduced on the Mac by slowing drawing by 30 ms). macOS failed the overlay drag test, which compared the left edge of a box anchored on the right. Both tests are fixed; the Windows work of 2026-11-27 made the same two fixes on its own, and the merged result is checked on the Mac. The GitHub runners have not run it. The access violation seen on Windows when the tests ran in parallel is **still unexplained**.
 - 2026-11-27, **first runs on Windows** (Windows 11 Pro 10.0.26200, NVIDIA RTX 5070, MS2130 345f:2133 on USB 3, PlayStation 5 home screen as the source; short automated runs, audio muted). Before any change the app built and ran: fake device fine; on the stick 1080p arrived at 120 fps with about 59 fps of new pictures, using about 1.23 processor cores and 126 MB. Found and fixed: the app could hang on quit because a waiting Media Foundation read did not return after shutdown (reader now asynchronous; 4 of 4 runs quit cleanly), and asking for full-range NV12 had made Media Foundation switch the stick to MJPEG at twice the rate without saying so (colour range now follows the device, D-018). USB link read as USB 3. Also added: menus in the title bar, settings in `%APPDATA%`, update check, pointer hiding, icon and version information, `bundle.ps1`, `hwtest.ps1`.
 - 2026-11-27, **open: under-delivery warning on the stick.** Automatic mode is now 1080p raw NV12 from the 240 fps range locked at 120 fps, and the stick delivers 59.94 fps in it, so the "delivers only 60 fps" warning shows. 59.94 is the usual HDMI rate, so the stick probably sends each source picture once (before, the MJPEG stream repeated them). Not proven; not tried with a 120 Hz source. The mode choice (D-009) is unchanged.
 - 2026-11-27, **DirectX video surface** (D-018 step 3), same PC and stick, window 1280×720, three pairs of 30 s runs, old image path → new surface: processor use 0.46 / 0.45 / 0.38 → 0.16 / 0.16 / 0.13 cores, working set 94-97 → 76-82 MB, private memory 128-135 → 88-94 MB, arrival→draw p95 unchanged at about 7.4 ms (it ends before drawing, so it does not show the removed conversion), 0-1 lost pictures. Screenshots with the fake device: identical to the old path inside every colour bar and in the one-pixel checkerboard; bar edges differ slightly (colour is now filtered at half resolution). A temporary build that labelled the test card video range showed all 9 sampled colours exactly as computed. At a ×2 scale the checkerboard has exactly two colours (sharp); at a non-whole scale it is smoothed. Menus and the stats overlay draw over the video; a debug build compiled the shader at run time. **Not checked:** other graphics cards, recovery after a lost graphics device, integer scaling by eye, 120 fps content.
@@ -185,6 +186,33 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   jitter 0.41 ms, p95 20.7 ms. Both p95 figures include the hold. `fmt`, clippy and the workspace
   tests pass. **Not checked:** how the motion looks to the eye, the same runs with the setting
   off, the underruns and audio over a longer run, and the fake device on macOS since the change.
+- 2026-11-28, `main` merged with the Windows work of 2026-11-27: on the Mac fmt, clippy
+  (`-D warnings`) and all tests pass, and the Windows clippy cross-check passes.
+- 2026-11-28, **HDMI input reading written for macOS** (D-007), the one feature Windows had
+  and the Mac lacked. Reading and following reuse the code Windows runs; only the HID
+  transport is new. fmt, clippy and tests pass. To check with
+  the 345f:2133 stick plugged in, run the app and open the stats overlay (HDMI input), or
+  `PORTACAP_STICK_ID=<unique id> cargo test -p capture-macos reads_the_input_timing --
+  --ignored --nocapture`. The unique id is the `device` field of the app's `capture started` log line. Both send only
+  the read command.
+- 2026-11-28, **HDMI input read on a Mac** (MS2130 345f:2133, interface `FF00:0001` with
+  4096-byte feature reports, as on Windows): the ignored test read 2560×1440 at 59.95 Hz,
+  241.5 MHz pixel clock. **Not checked:** the same value in the running app, following a
+  resolution change, 1080p and 4K, and lost frames while reading. A run of the app from an
+  automated shell got no camera permission, so no video was captured.
+- 2026-11-28, user run, **automatic mode follows the input on macOS** (debug build of the
+  uncommitted tree, same stick, USB 3): camera permission granted; Shift+V to automatic chose
+  2560×1440 NV12 at 60 fps, `Exact`, and read 2560×1440 at 59.94 Hz. Source to 1080p: read
+  1920×1080 and restarted in 1080p NV12 at 60, `Exact`, about 4.6 s after the picture went
+  black; back to 1440p about 5.0 s after. Audio restarted each time. The log was read from
+  the terminal. The user then checked Settings › Info and the stats overlay by eye: both seemed
+  to work. **Not checked:** frame rates (no stats were logged), lost frames while reading, and
+  4K.
+- 2026-11-28, **repeating camera question fixed** (macOS): a bare binary started from another
+  app's shell asked for camera permission 594 times in 25 seconds. The app now asks at most
+  once per launch and otherwise shows help (`capture_core::PermissionStep`, tested). A real
+  run on the fix branch logged two permission lines. **Not checked:** the new help message by
+  eye.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.
@@ -192,7 +220,7 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
 ## Known gaps
 
 - Windows: see the 2026-11-27 entries above and `docs/WINDOWS_TESTS.md`. HDCP state and EDID are not reported over UVC on either system.
-- The HDMI input timing is not read on macOS, so there automatic mode still prefers 1080p.
+- Following the HDMI input on macOS is not checked at 4K, and the frames lost while reading are not measured there.
 - The pointer hides after 2 s without movement in full screen (`CursorStyle::None`). Built, **not yet seen** in full screen.
 - Integer scaling samples brightness nearest-neighbour through a patched GPUI shader (D-012, now `vendor/gpui-pre-apple`). It compiles and the app runs with it, but the crispness has **not been checked by eye** yet.
 - USB link speed is read from IOKit for USB cameras (`capture-macos/src/usb_speed.rs`); the mode-list guess is only a fallback.
