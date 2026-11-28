@@ -18,11 +18,6 @@ use windows::core::{Owned, PCWSTR};
 
 use crate::device_tree::{DeviceNode, present_interface_paths};
 
-/// The vendor-defined usage page of the factory interface.
-const FACTORY_USAGE_PAGE: u16 = 0xFF00;
-/// The usage of the factory interface on that page.
-const FACTORY_USAGE: u16 = 0x0001;
-
 /// An open factory interface.
 pub struct HidChannel {
     handle: Owned<HANDLE>,
@@ -78,9 +73,11 @@ fn open_interface(path: &[u16]) -> Option<Owned<HANDLE>> {
 /// Windows, which answers from the descriptor it already holds.
 fn is_factory_interface(handle: HANDLE) -> bool {
     capabilities(handle).is_some_and(|capabilities| {
-        capabilities.UsagePage == FACTORY_USAGE_PAGE
-            && capabilities.Usage == FACTORY_USAGE
-            && usize::from(capabilities.FeatureReportByteLength) == FEATURE_REPORT_BYTES
+        signal_probe::is_factory_interface(
+            capabilities.UsagePage.into(),
+            capabilities.Usage.into(),
+            capabilities.FeatureReportByteLength.into(),
+        )
     })
 }
 

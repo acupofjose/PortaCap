@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-27, first runs on Windows.
+Last updated: 2026-11-28, HDMI input reading written for macOS.
 
 ## How this code was written
 
@@ -39,7 +39,7 @@ without a Mac**. So:
 | M2 | Live video, mode lock, substitution report, unplug/replug | ✅ | ⚠️ live video `Exact` at 1080p NV12 and a mode lock work on the stick (user-confirmed); unplug/replug not tested |
 | M3 | Audio passthrough, drift correction, MS2109 fix, mute/volume | ✅ (logic tested) | ⚠️ audio passes through on the MS2130 (user-confirmed) after the USB2/USB3 name fix; drift over time, MS2109 fix, A/V sync not measured |
 | M4 | Scaling modes, full screen, HDCP help, saved settings, settings panel | ✅ | ⚠️ settings panel and menu bar seen; full screen, cursor hide and HDCP help not checked |
-| M5 | Inferred source fps (✅ tested); MS2130 HID probe | ⚠️ HDMI input timing read on Windows only (D-007, ✅ tested); USB link speed from IOKit ✅ | ⚠️ USB speed read as USB 3 on the stick; HDMI input read on Windows at 1080p and 1440p |
+| M5 | Inferred source fps (✅ tested); MS2130 HID probe | ⚠️ HDMI input timing read on both systems (D-007, ✅ decoding tested); USB link speed from IOKit ✅ | ⚠️ USB speed read as USB 3 on the stick; HDMI input read on Windows and macOS at 1080p and 1440p |
 | M6 | Bundle, sign, TCC prompts | ✅ script | ⚠️ ad-hoc bundle builds, verifies and launches via LaunchServices; Developer ID signing, notarisation and the TCC prompt text not checked |
 
 ## Settings sheet, title bar and status bar
@@ -165,6 +165,28 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
 - 2026-11-27, Windows, **1440p and 4K mode frame rates** (same PC and stick; release build of 5d58abe; PlayStation 5 sending 2560×1440 at 59.94 Hz; muted unattended runs of 25 s with a saved mode, the first 5 s left out; each mode twice). Arriving fps (medians): 1440p NV12 at 60 → 59.7-59.9; 1440p NV12 at 120 → 120.0, about 59.7 of them different pictures; 4K NV12 at 30 → 30.0; 4K NV12 at 60 → 58.2-58.5; saved MJPEG modes (1440p60 → 59.2-59.9, 4K30 → 30.0, 4K60 → 58.0-58.5) streamed as NV12 with the "Device chose a different mode" notice. At most one lost picture per run. Audio underruns 0-6 per run, except 91 in one 4K30 MJPEG run (6 in the repeat). **Not checked:** the picture by eye, a 4K source, a 120 Hz source.
 - 2026-11-27, Windows, **unplug/replug and a 4K console test** (same PC and stick; release build of 5d58abe; one 77 s session, automatic mode, 2560×1440 NV12 at 120). `hwtest hotplug` rules: **PASS**. The card left twice (about 8 s and 6.5 s); each time video and audio restarted by themselves about 5 s after it reappeared, `Exact`. The user confirmed both were cable pulls, the second while the console was on 4K. Found: after each restart the audio buffer began near 106 ms (12-19 ms in the first start) and fell about 1 ms per second; while disconnected after the second loss the stats line showed `audio_buffer_ms=2482000.0`. Found: during the console's 4K step the HDMI input read **1920×2160** at 59.95 Hz, so automatic mode used 1440p. Likely the reader does not allow for 4K 60 Hz being sent with half the horizontal timing (4:2:0); not proven. Frames kept arriving (120 fps, about 58 different pictures, not black). **Not checked:** the picture or sound by eye and ear, following into a 4K mode.
 - 2026-11-27, **half-width 4K reading fixed in code** (D-007): 1920×2160 and 2048×2160 are now reported as 3840×2160 and 4096×2160. A unit test with halved standard timings failed before the change and passes after it. Then checked on the stick (same PC; release build of 5d58abe plus this fix; PlayStation 5 switched from 1440p to 2160p): the input read 3840×2160 at 59.95 Hz, capture changed to 3840×2160 NV12 at 60 (`Exact`) about 4 s after the picture was interrupted, and the user reported that the picture looked right. About 12 s of steady play at 59.9 fps arriving, 0 audio underruns, 14 lost pictures (all in the last 5 s before quitting), no under-delivery warning. The app was quit about 17 s after the change. **Not checked:** changing back from 4K, sound at 4K by ear, a longer session, 4K at 30 Hz, 4096×2160.
+- 2026-11-28, `main` merged with the Windows work of 2026-11-27: on the Mac fmt, clippy
+  (`-D warnings`) and all tests pass, and the Windows clippy cross-check passes.
+- 2026-11-28, **HDMI input reading written for macOS** (D-007), the one feature Windows had
+  and the Mac lacked. Reading and following reuse the code Windows runs; only the HID
+  transport is new. fmt, clippy and tests pass. To check with
+  the 345f:2133 stick plugged in, run the app and open the stats overlay (HDMI input), or
+  `PORTACAP_STICK_ID=<unique id> cargo test -p capture-macos reads_the_input_timing --
+  --ignored --nocapture`. The unique id is the `device` field of the app's `capture started` log line. Both send only
+  the read command.
+- 2026-11-28, **HDMI input read on a Mac** (MS2130 345f:2133, interface `FF00:0001` with
+  4096-byte feature reports, as on Windows): the ignored test read 2560×1440 at 59.95 Hz,
+  241.5 MHz pixel clock. **Not checked:** the same value in the running app, following a
+  resolution change, 1080p and 4K, and lost frames while reading. A run of the app from an
+  automated shell got no camera permission, so no video was captured.
+- 2026-11-28, user run, **automatic mode follows the input on macOS** (debug build of the
+  uncommitted tree, same stick, USB 3): camera permission granted; Shift+V to automatic chose
+  2560×1440 NV12 at 60 fps, `Exact`, and read 2560×1440 at 59.94 Hz. Source to 1080p: read
+  1920×1080 and restarted in 1080p NV12 at 60, `Exact`, about 4.6 s after the picture went
+  black; back to 1440p about 5.0 s after. Audio restarted each time. The log was read from
+  the terminal. The user then checked Settings › Info and the stats overlay by eye: both seemed
+  to work. **Not checked:** frame rates (no stats were logged), lost frames while reading, and
+  4K.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.
@@ -172,7 +194,8 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
 ## Known gaps
 
 - Windows: see the 2026-11-27 entries above and `docs/WINDOWS_TESTS.md`. HDCP state and EDID are not reported over UVC on either system.
-- The HDMI input timing is not read on macOS, so there automatic mode still prefers 1080p.
+- Following the HDMI input on macOS is not checked at 4K, and the frames lost while reading are not measured there.
+- macOS: when the camera question cannot be shown (seen when the app was started by another app's shell, 2026-11-28), permission stays undetermined and the app asks again about 24 times a second.
 - The pointer hides after 2 s without movement in full screen (`CursorStyle::None`). Built, **not yet seen** in full screen.
 - Integer scaling samples brightness nearest-neighbour through a patched GPUI shader (D-012, now `vendor/gpui-pre-apple`). It compiles and the app runs with it, but the crispness has **not been checked by eye** yet.
 - USB link speed is read from IOKit for USB cameras (`capture-macos/src/usb_speed.rs`); the mode-list guess is only a fallback.

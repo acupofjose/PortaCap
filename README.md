@@ -33,13 +33,14 @@ shows up as "USB3 Video", with USB ID `345f:2133`.
 | 4K video at 60 fps | ❓ | ✅ ⁷ |
 | 4K output from the console | ❓ | ✅ ⁸ |
 
-The macOS results come from builds of 22 to 24 November 2026; later changes have not been
-checked on a Mac.
+Unless a note says otherwise, the macOS results come from builds of 22 to 24 November 2026;
+later changes have not been checked on a Mac.
 
 1. Some Windows test runs had audio dropouts.
 2. On Windows, video and sound restarted by themselves about 5 seconds after the card came
    back. Sound then ran about 0.1 s behind, slowly catching up.
-3. Not built for macOS yet.
+3. On 28 November 2026 a Mac read 1080p and 1440p sources from the card and changed video
+   mode to match, both ways. 4K has not been checked there.
 4. In its 2560×1440 60 fps mode, the stick delivered 40 fps on a Mac.
 5. Measured with a 1440p 60 Hz source, so in the 120 fps mode there were about 60 different
    pictures a second.

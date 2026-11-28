@@ -85,9 +85,14 @@ matched the console's own video information at 2560×1440 and followed it to 192
 - **Sources:** addresses and format from github.com/rhgndf/ms2130-video-analyzer (no licence
   file; only the facts are used, no code), report id 1 as in
   github.com/danilobreda/ms2131-1440p-firmware (MIT). No code was copied from either.
-- **Layout:** protocol and decoding in `signal-probe` (portable, tested); the Windows
-  transport in `capture-windows`, which therefore depends on `signal-probe`. Not written for
-  macOS.
+- **Layout:** protocol and decoding in `signal-probe` (portable, tested), with the test for
+  which interface may be opened; one transport in `capture-windows` and one in
+  `capture-macos`, which therefore depend on `signal-probe`.
+- **macOS transport** (added 2026-11-28, for parity with Windows): `IOHIDDevice`, matched to
+  the camera by the registry's `locationID` and USB ids, and held to the same usage and
+  4096-byte feature reports. It sends and asks for the 9 bytes of report 1, because IOKit
+  passes on exactly the length it is given. On 2026-11-28 the app read the input from the
+  tested stick and followed it from 2560×1440 to 1920×1080 and back.
 
 ## D-008 — Every capture session owns a thread
 
