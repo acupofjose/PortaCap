@@ -190,6 +190,16 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   that takes time, and a maker thread runs it. `fmt`, clippy and the workspace tests pass, with
   new tests using stand-in makers. The app has no generator yet. **Not checked:** the app on
   screen since this change (the stats line's wording changed), and anything on macOS.
+- 2026-11-28, Windows, **frame generation pacing on an idle PC** (144 Hz screen, fake device
+  `normal` and `30in60`, release build, 20 s runs). Found there: a frame was taken, and the
+  picture in between asked for, only at the next screen refresh. It is now asked for as the
+  frame arrives, and a real picture that the next one overtakes always gets one refresh (the
+  stats line counts it as "delayed"). With the change, the blend showed an in-between picture
+  for about 600 new pictures at 30 a second and 1,195 at 60, none late or delayed, none lost.
+  NVIDIA's generator was run the same way; its figures are not recorded here (D-020, licence).
+  Some runs logged up to three audio underruns, with the blend as well; not compared with the
+  setting off.
+  **Not checked:** the capture stick, motion by eye, other screen refresh rates.
 - 2026-11-28, Windows, **NVIDIA frame generation** (D-020, `crates/nvidia-frame-generation`),
   on an RTX 5070 with driver 621.01 and the runtime from `nvidia-vfx` 0.2.0.0. The ignored
   tests pass: NV12 colours survive the trip through the card in both ranges, a moving test
@@ -201,8 +211,8 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   faults, since fixed and seen fixed in a second run (the third by test only): a long message
   ran off both sides of the window, the stats line still said "measuring", and drawing stayed
   tied to the display after the failure.
-  **Not checked:** pacing (the screen was not refreshing at its full rate during these runs;
-  repeat on an otherwise idle PC), the folder button, the capture stick, motion in games by
+  **Not checked then:** pacing (the screen was not refreshing at its full rate during these
+  runs; see the entry above), the folder button, the capture stick, motion in games by
   eye, sound while it runs, another card or runtime version, NVIDIA's SDK installer folder
   layout, and compiling on macOS or Linux.
 - 2026-11-28, `main` merged with the Windows work of 2026-11-27: on the Mac fmt, clippy

@@ -13,8 +13,9 @@
 //!   it is used only while the UI is in front of the game. Measured 2026-11-24 on an MS2130.
 //!
 //! While frame generation runs (D-020) drawing is paced too, because in-between pictures are
-//! timed against the display's refreshes. `in_between.rs` says which refresh shows what. Once it
-//! has failed, plain video is drawn on arrival again.
+//! timed against the display's refreshes. Each frame is still taken as it arrives, so that the
+//! picture in between is asked for at once. `in_between.rs` says which refresh shows what. Once
+//! it has failed, plain video is drawn on arrival again.
 //!
 //! A frame reaches the screen through GPUI's `surface()` with no conversion on the CPU. On
 //! macOS the `CVPixelBuffer` goes to it as it is. On Windows the picture's memory is shared
@@ -129,12 +130,28 @@ impl VideoView {
         self.in_between.as_ref().map(InBetweenPictures::report)
     }
 
-    /// Whether the view is redrawing on every display refresh. Then a frame arriving needs no
-    /// wake-up: the next refresh picks it up.
-    pub fn is_paced(&self) -> bool {
-        let makes_in_between = self.in_between.as_ref().is_some_and(InBetweenPictures::is_running);
-        let wants_pacing = self.is_ui_animating || makes_in_between;
+    /// Called as a frame arrives. Returns whether the view must be redrawn for it; while it
+    /// follows the display, the next refresh does that.
+    pub fn note_arrived_frame(&mut self) -> bool {
+        if !self.is_paced() {
+            return true;
+        }
+        // The picture in between must be asked for at once: leaving the frame for the next
+        // refresh to pick up uses up much of the time there is to make it.
+        if self.makes_in_between() {
+            self.pick_up_new_frame();
+        }
+        false
+    }
+
+    /// Whether the view is redrawing on every display refresh.
+    fn is_paced(&self) -> bool {
+        let wants_pacing = self.is_ui_animating || self.makes_in_between();
         wants_pacing && self.last_new_frame_at.is_some_and(|at| at.elapsed() < PACING_HOLD)
+    }
+
+    fn makes_in_between(&self) -> bool {
+        self.in_between.as_ref().is_some_and(InBetweenPictures::is_running)
     }
 
     /// Takes the newest frame from the mailbox, if any.
@@ -247,4 +264,49 @@ fn picture_element(newest: &CapturedFrame, choice: &RefreshPicture) -> Option<An
         }
     };
     Some(gpui::surface(source).size_full().object_fit(ObjectFit::Fill).into_any_element())
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use capture_core::{FrameSample, Nv12Image};
+
+    use super::*;
+
+    /// A paced view with a frame waiting in its mailbox.
+    fn paced_view_with_a_waiting_frame() -> (VideoView, FrameMailbox<CapturedFrame>) {
+        let frames = FrameMailbox::new();
+        let cadence = Arc::new(Mutex::new(CadenceTracker::default()));
+        let mut view =
+            VideoView::new(frames.clone(), cadence, ScalingMode::Fit, AspectOverride::Source);
+        view.last_new_frame_at = Some(Instant::now());
+        let bytes = vec![0; Nv12Image::byte_length(8, 8)];
+        let buffer = Nv12Image::new(8, 8, bytes.into()).expect("valid picture");
+        let sample = FrameSample { arrival_micros: 1, is_blank: false, fingerprint: 1 };
+        frames.put(CapturedFrame { buffer, sample }, sample.fingerprint);
+        (view, frames)
+    }
+
+    #[test]
+    fn frame_generation_takes_a_frame_as_it_arrives() {
+        let (mut view, frames) = paced_view_with_a_waiting_frame();
+        view.set_frame_generation(true, None);
+        assert!(!view.note_arrived_frame(), "the next refresh draws it");
+        assert!(frames.take().is_none());
+        assert!(view.current_frame.is_some());
+    }
+
+    #[test]
+    fn a_view_paced_for_the_interface_takes_frames_on_refreshes() {
+        let (mut view, frames) = paced_view_with_a_waiting_frame();
+        view.is_ui_animating = true;
+        assert!(!view.note_arrived_frame());
+        assert!(frames.take().is_some());
+    }
+
+    #[test]
+    fn an_idle_view_is_woken_for_a_frame() {
+        let (mut view, frames) = paced_view_with_a_waiting_frame();
+        assert!(view.note_arrived_frame());
+        assert!(frames.take().is_some(), "the redraw takes it");
+    }
 }

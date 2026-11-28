@@ -1103,9 +1103,9 @@ fn spawn_video_waker(
     let video_view = video_view.downgrade();
     cx.spawn(async move |_, cx| {
         while receiver.next().await.is_some() {
-            // Only wake an idle view; a paced one takes the frame on the next refresh.
+            // Only wake an idle view; a paced one draws on the next refresh anyway.
             let redrawn = video_view.update(cx, |video, cx| {
-                if !video.is_paced() {
+                if video.note_arrived_frame() {
                     cx.notify();
                 }
             });

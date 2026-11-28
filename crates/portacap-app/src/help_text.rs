@@ -62,8 +62,8 @@ pub fn frame_generation_line(state: PacingState, counts: PacingCounts) -> String
         PacingState::ScreenTooSlow => "waiting, screen refresh is too slow".to_string(),
     };
     format!(
-        "in-between {status} · shown {} · late {} · cut short {}",
-        counts.shown, counts.late, counts.cut_short
+        "in-between {status} · shown {} · late {} · delayed {}",
+        counts.shown, counts.late, counts.delayed
     )
 }
 

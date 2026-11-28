@@ -417,14 +417,17 @@ Step four, the rest (2026-11-27):
 - **Delay:** a picture in between needs the one after it. On arrival of a new picture the screen
   shows the in-between one, and the real one half a source period later (8 ms at 60 new
   pictures a second, 17 ms at 30), rounded to screen refreshes. The latency figure in the stats
-  overlay counts a picture when it is first drawn by itself, so it includes this.
+  overlay counts a picture when it is first drawn by itself, so it includes this. A real
+  picture that the next one overtakes before its turn still gets one refresh, so none is
+  skipped; the stats overlay counts it as delayed.
 - **Pacing** (`capture_core::FramePacer`, pure and tested): it acts only while new pictures come
   at a steady 20 or more a second and the screen refreshes about twice per new picture (60 fps
   needs about 110 Hz or more; 30 fps needs 60 Hz or more). Otherwise the newest picture is shown.
   While the setting is on, drawing is paced to the display (D-017), which can add up to one
   refresh of delay even when the pacer is not acting.
 - **A generator takes time**, so it runs on its own thread (`capture_core::MakerThread`), is
-  asked on every new picture, and only its newest answer counts. The earlier real picture stays
+  asked on every new picture as it arrives (not at the refresh after, which would waste part of
+  its time), and only its newest answer counts. The earlier real picture stays
   up until the answer is there, for at most half a source period; later than that, the newest
   picture is shown without one. It is asked only while the pacer is acting. If it fails, only
   real pictures are shown, the app says why, and switching the setting off and on tries again.

@@ -5,7 +5,8 @@
 //! screen first shows the one halfway between it and the one before, and the real one half a
 //! source period later. That delay is the price of smoother motion. A picture that takes time
 //! to make delays both: the earlier real picture stays up until it is ready, for at most half a
-//! source period, after which the newest picture is shown without it. The pacer stays out of
+//! source period, after which the newest picture is shown without it. A real picture that the
+//! next one overtakes still gets one refresh, so that none is skipped. The pacer stays out of
 //! the way (always the newest picture) unless the source is steady and the screen can show
 //! twice as many pictures as the source sends.
 //!
@@ -31,7 +32,8 @@ pub enum PacedPicture {
     Newest,
     /// The picture halfway between the one before the newest and the newest.
     Between,
-    /// The one before the newest again, while the in-between picture is still being made.
+    /// The one before the newest: still up while the in-between picture is being made, or
+    /// getting the refresh the newest picture's arrival took from it.
     Earlier,
 }
 
@@ -60,8 +62,9 @@ pub struct PacingCounts {
     pub shown: u64,
     /// In-between pictures not shown because they were not ready in time.
     pub late: u64,
-    /// Real pictures that the next one overtook before they were shown by themselves.
-    pub cut_short: u64,
+    /// Real pictures that the next one overtook before their turn, and that were therefore
+    /// shown a refresh late.
+    pub delayed: u64,
 }
 
 /// The newest pair of pictures, and how far showing it has got.
@@ -71,7 +74,8 @@ enum Pair {
     #[default]
     Done,
     /// The in-between picture is due once it is ready. The newest picture arrived at this time.
-    Waiting { arrived_micros: u64 },
+    /// The one before it may still be owed a refresh, having not been shown by itself.
+    Waiting { arrived_micros: u64, is_earlier_owed: bool },
     /// The in-between picture has been on screen since this time.
     Showing { since_micros: u64 },
 }
@@ -100,10 +104,11 @@ impl FramePacer {
         self.last_picture_micros = Some(arrival_micros);
         let Some(interval) = interval else { return };
         push_bounded(&mut self.source_intervals_micros, interval, SOURCE_INTERVALS_KEPT);
+        let is_earlier_owed = matches!(self.pair, Pair::Showing { .. });
         match self.pair {
             Pair::Done => {}
             Pair::Waiting { .. } => self.counts.late += 1,
-            Pair::Showing { .. } => self.counts.cut_short += 1,
+            Pair::Showing { .. } => self.counts.delayed += 1,
         }
         // After a pause the two pictures are far apart in time: nothing sensible lies between.
         let is_close_enough = matches!(
@@ -112,7 +117,7 @@ impl FramePacer {
                 if interval <= source_period_micros * 3 / 2
         );
         self.pair = if is_close_enough {
-            Pair::Waiting { arrived_micros: arrival_micros }
+            Pair::Waiting { arrived_micros: arrival_micros, is_earlier_owed }
         } else {
             Pair::Done
         };
@@ -129,7 +134,11 @@ impl FramePacer {
         let half_period = source_period_micros / 2;
         match self.pair {
             Pair::Done => PacedPicture::Newest,
-            Pair::Waiting { arrived_micros } => {
+            Pair::Waiting { arrived_micros, is_earlier_owed: true } => {
+                self.pair = Pair::Waiting { arrived_micros, is_earlier_owed: false };
+                PacedPicture::Earlier
+            }
+            Pair::Waiting { arrived_micros, .. } => {
                 self.start_between(now_micros, arrived_micros + half_period, is_between_ready)
             }
             Pair::Showing { since_micros } => {
@@ -292,7 +301,7 @@ mod tests {
         let mut pacer = FramePacer::new();
         let shown = run(&mut pacer, SOURCE_60_FPS, SCREEN_120_HZ, 2_000_000);
         assert!(settled_runs(&shown).iter().all(|&(_, length)| length == 1), "{pacer:?}");
-        assert_eq!(pacer.counts().cut_short, 0);
+        assert_eq!(pacer.counts().delayed, 0);
         assert!(pacer.counts().shown > 90);
     }
 
@@ -322,7 +331,7 @@ mod tests {
             .collect();
         assert!(between.iter().all(|&length| length == 1), "{runs:?}");
         assert!(between.len() >= 55, "{runs:?}");
-        assert_eq!(pacer.counts().cut_short, 0);
+        assert_eq!(pacer.counts().delayed, 0);
     }
 
     #[test]
@@ -392,8 +401,23 @@ mod tests {
             settled_runs(&shown).iter().map(|&(picture, _)| picture).collect();
         let cycle = [PacedPicture::Earlier, PacedPicture::Between, PacedPicture::Newest];
         assert!(order.windows(3).any(|three| three == cycle), "{order:?}");
-        assert_eq!((pacer.counts().late, pacer.counts().cut_short), (0, 0), "{pacer:?}");
+        assert_eq!((pacer.counts().late, pacer.counts().delayed), (0, 0), "{pacer:?}");
         assert!(pacer.counts().shown > 40, "{pacer:?}");
+    }
+
+    #[test]
+    fn a_delayed_real_picture_still_gets_a_refresh() {
+        let mut pacer = FramePacer::new();
+        run(&mut pacer, SOURCE_60_FPS, SCREEN_120_HZ, 1_000_000);
+        // The next two pictures, the second overtaking the first one's real picture.
+        let first = 1_001_000;
+        pacer.new_picture(first);
+        assert_eq!(pacer.refresh(first + 7_000, true), PacedPicture::Between);
+        pacer.new_picture(first + SOURCE_60_FPS);
+        let after = first + SOURCE_60_FPS + 1_000;
+        assert_eq!(pacer.refresh(after, true), PacedPicture::Earlier);
+        assert_eq!(pacer.refresh(after + SCREEN_120_HZ, true), PacedPicture::Between);
+        assert_eq!(pacer.counts().delayed, 1, "{pacer:?}");
     }
 
     #[test]
