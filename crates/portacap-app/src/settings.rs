@@ -235,6 +235,8 @@ impl Settings {
     pub fn negotiation_preferences(&self, model_id: &str) -> NegotiationPreferences {
         NegotiationPreferences {
             preferred_resolution: Some((1920, 1080)),
+            // Read from the device when the capture starts, where that is possible.
+            input_resolution: None,
             display_refresh_hz: self.display_refresh_hz,
             allow_compressed: self.allow_compressed_modes,
             saved_mode: self.saved_modes.get(model_id).map(SavedMode::from),

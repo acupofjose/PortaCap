@@ -10,7 +10,35 @@ pub use capture_macos::*;
 #[cfg(target_os = "windows")]
 pub use capture_windows::*;
 
-use capture_core::UsbSpeed;
+use capture_core::{CaptureDevice, UsbSpeed, VendorTiming};
+
+/// The HDMI input timing of `device`, read through its chip's factory HID interface, if the
+/// model is on `signal-probe`'s tested list and the reading makes sense. Blocks for the HID
+/// transfers, so call it from a background thread.
+#[cfg(target_os = "windows")]
+pub fn read_hdmi_input(device: &CaptureDevice) -> Option<VendorTiming> {
+    if !is_hdmi_input_readable(device) {
+        return None;
+    }
+    let mut channel = capture_windows::HidChannel::open(&device.unique_id)?;
+    signal_probe::read_input_timing(device.usb_ids, &mut channel)
+        .inspect_err(|error| tracing::debug!(%error, "no HDMI input timing"))
+        .ok()
+}
+
+/// Reading the HDMI input is not written for macOS, so nothing is sent to the device.
+#[cfg(target_os = "macos")]
+pub fn read_hdmi_input(_device: &CaptureDevice) -> Option<VendorTiming> {
+    None
+}
+
+/// Whether `device` is a model whose HDMI input PortaCap reads.
+pub fn is_hdmi_input_readable(device: &CaptureDevice) -> bool {
+    matches!(
+        signal_probe::supported_probe(device.usb_ids),
+        signal_probe::ProbeSupport::Readable { .. }
+    )
+}
 
 /// The USB link speed of the capture device `device_unique_id`, if it is a USB device the
 /// system can find. This takes the place of the backends' own functions of the same name,

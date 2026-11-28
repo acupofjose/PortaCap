@@ -36,6 +36,7 @@ use crate::settings_sheet::SettingsSheet;
 use crate::video_view::VideoView;
 
 mod chrome;
+mod input_timing;
 mod panel_actions;
 mod pointer_hiding;
 mod stats_overlay;
@@ -123,6 +124,8 @@ pub struct PlayerView {
     last_logged_presence: Option<SignalPresence>,
     /// Delays the no-picture popup; telemetry still sees the raw presence.
     no_picture_gate: NoPictureGate,
+    /// The HDMI input timing, for devices that can be asked for it.
+    input_timing: input_timing::InputTimingState,
     was_pointer_hidden: bool,
     smoke_test_deadline: Option<Instant>,
     /// A drag of the stats overlay in progress.
@@ -222,6 +225,7 @@ impl PlayerView {
             last_stats_log: Instant::now(),
             last_logged_presence: None,
             no_picture_gate: NoPictureGate::default(),
+            input_timing: input_timing::InputTimingState::default(),
             was_pointer_hidden: false,
             smoke_test_deadline,
             _hotplug: Some(hotplug),
@@ -340,8 +344,11 @@ impl PlayerView {
         self.start_error = None;
         self.reset_frame_state(cx);
 
+        let is_same_device =
+            previous.as_ref().is_some_and(|previous| previous.device.unique_id == device.unique_id);
         let plan = StartPlan {
             preferences: self.settings.negotiation_preferences(&device.model_id),
+            known_input_resolution: self.input_timing.followed_resolution(is_same_device),
             remembered_audio_input: self.settings.audio_pairings.get(&device.name).cloned(),
             device,
             mode_override,
@@ -402,6 +409,11 @@ impl PlayerView {
                 if self.is_preferred_or_unset(&active.device) {
                     self.remember_preferred_device(&active.device);
                 }
+                self.input_timing.start_capture(
+                    &active.device.unique_id,
+                    active.input_timing,
+                    active.input_resolution,
+                );
                 self.active = Some(active);
             }
             Err(message) => {
@@ -433,6 +445,7 @@ impl PlayerView {
         }
         self.dropped_frames_baseline = self.frames.replaced_count();
         self.lost_pictures_baseline = self.frames.lost_picture_count();
+        self.input_timing.clear();
         self.video_view.update(cx, |video, cx| {
             video.clear();
             cx.notify();
@@ -494,13 +507,11 @@ impl PlayerView {
     fn signal_report(&self) -> SignalReport {
         let snapshot = self.cadence_snapshot();
         let active_mode = self.active.as_ref().map(|active| &active.report.active_mode);
-        let usb_ids = self.active.as_ref().and_then(|active| active.device.usb_ids);
-        SignalReport::infer(
-            &snapshot,
-            active_mode,
-            signal_probe::read_input_timing(usb_ids),
-            self.active.is_some(),
-        )
+        let input_timing = self
+            .active
+            .as_ref()
+            .and_then(|active| self.input_timing.reading_for(&active.device.unique_id));
+        SignalReport::infer(&snapshot, active_mode, input_timing, self.active.is_some())
     }
 
     /// Checked by the overlay ticker. `PORTACAP_SMOKE=<seconds>` logs the
@@ -516,7 +527,9 @@ impl PlayerView {
             cx.quit();
             return;
         }
-        self.no_picture_gate.update(self.signal_report().presence, Instant::now());
+        let presence = self.signal_report().presence;
+        self.no_picture_gate.update(presence, Instant::now());
+        self.refresh_input_timing(presence, cx);
         self.log_telemetry();
         cx.notify();
     }
@@ -723,6 +736,12 @@ impl PlayerView {
             ));
         }
         lines.extend(self.under_delivery_warning(&snapshot));
+        if let Some(timing) = self.signal_report().vendor_timing {
+            lines.push(format!(
+                "HDMI input {}×{} @ {:.2} Hz (experimental)",
+                timing.width, timing.height, timing.refresh_hz
+            ));
+        }
         lines.push(format!(
             "arriving {:.1} fps · game {:.1} fps · jitter {:.2} ms",
             snapshot.arrival_fps, snapshot.content_fps, snapshot.jitter_ms

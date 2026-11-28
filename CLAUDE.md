@@ -28,9 +28,9 @@
 | `display-geometry` | fit / fill / stretch / integer / 1:1 placement | none |
 | `audio-core` | MS2109 fix, drift control, resampler, gain, device matching | internal only |
 | `fake-capture` | test pattern, frame timing, test tone | none |
-| `signal-probe` | vendor HDMI info (allow-list; reader not implemented) | internal only |
+| `signal-probe` | vendor HDMI input timing: allow-list, read command, decoding (D-007) | internal only |
 | `capture-macos` | AVFoundation via objc2; all macOS capture `unsafe` lives here | objc2 family |
-| `capture-windows` | Media Foundation via the `windows` crate, same names as `capture-macos`; all its `unsafe` is in Windows-only modules | `windows` |
+| `capture-windows` | Media Foundation via the `windows` crate, same names as `capture-macos`, and the HID transport for `signal-probe`; all its `unsafe` is in Windows-only modules | `windows`, internal |
 | `audio-passthrough` | cpal streams on their own thread | cpal, rtrb |
 | `portacap-app` | GPUI window, views, settings, shortcuts | gpui, gpui-kit |
 

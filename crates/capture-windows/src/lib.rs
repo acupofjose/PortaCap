@@ -29,6 +29,8 @@ mod display_awake;
 #[cfg(not(target_os = "windows"))]
 mod elsewhere;
 #[cfg(target_os = "windows")]
+mod hid_channel;
+#[cfg(target_os = "windows")]
 mod hotplug;
 #[cfg(target_os = "windows")]
 mod media_types;
@@ -62,6 +64,8 @@ pub use elsewhere::{
     hide_pointer_until_mouse_moves, list_video_devices, read_usb_speed, start_capture,
     windows_version,
 };
+#[cfg(target_os = "windows")]
+pub use hid_channel::HidChannel;
 #[cfg(target_os = "windows")]
 pub use hotplug::HotplugWatcher;
 pub use permissions::{camera_access, microphone_access, request_camera_and_microphone};

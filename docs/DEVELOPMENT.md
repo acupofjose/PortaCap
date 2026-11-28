@@ -65,7 +65,7 @@ apps read capture devices. To see the prompt again:
 | `crates/display-geometry` | scaling maths |
 | `crates/audio-core` | MS2109 fix, drift control, resampler, volume ramp, device matching |
 | `crates/fake-capture` | test card, frame timing, test tone |
-| `crates/signal-probe` | vendor HDMI info (allow-list; reader not implemented yet) |
+| `crates/signal-probe` | vendor HDMI input timing (allow-list, read-only; D-007) |
 | `crates/capture-macos` | AVFoundation capture (the only `unsafe` capture code) |
 | `crates/capture-windows` | Media Foundation capture and Windows services (D-018) |
 | `crates/audio-passthrough` | audio streams via cpal (CoreAudio, WASAPI) |

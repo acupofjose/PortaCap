@@ -2,25 +2,34 @@
 //! strictly read-only.
 //!
 //! UVC has no standard way to report what the console is sending. Some
-//! MacroSilicon chips (MS2130/MS2131) expose a factory HID interface that
+//! MacroSilicon chips (MS2130 family) expose a factory HID interface that
 //! allows reading internal RAM, and community projects
-//! (BertoldVdb/ms-tools, rhgndf/ms2130-video-analyzer) read the HDMI input
+//! (<https://github.com/BertoldVdb/ms-tools>,
+//! <https://github.com/rhgndf/ms2130-video-analyzer>) read the HDMI input
 //! timing through it.
 //!
-//! **Status:** the wire protocol is *not* implemented yet. The same factory
-//! interface can also write flash and EEPROM, and one wrong byte could brick
-//! the user's capture stick. Before any bytes are sent, the exact read
-//! commands and register addresses must be checked against the referenced
-//! projects (and their licences), and tested on a spare device. Until then
-//! this crate only reports what *would* be possible, so the UI can say so.
+//! This crate holds the protocol and the decoding, without any system calls: the app's
+//! platform backend implements [`RegisterChannel`] (Windows only so far).
 //!
-//! Rules for whoever implements it (also in CLAUDE.md):
-//! - Only devices in [`supported_probe`]'s allowlist are touched.
-//! - Only read commands. Write commands must not exist in the code at all.
-//! - Any failure is logged and the app falls back to inferred information.
+//! Rules (also in CLAUDE.md and D-007):
+//! - Only devices that [`supported_probe`] calls readable are touched.
+//! - Only read commands. [`ReadRequest`] cannot hold anything else, and no code builds a
+//!   write command. The same interface can write flash, which could brick the stick.
+//! - Any failure is logged and the app shows the HDMI input as unknown.
 
-use capture_core::{UsbIds, VendorTiming};
+mod request;
+mod timing;
 
+use capture_core::UsbIds;
+
+pub use request::{
+    FEATURE_REPORT_BYTES, ProbeError, REQUEST_BYTES, ReadRequest, RegisterChannel, TimingRegister,
+};
+pub use timing::read_input_timing;
+
+/// The only device the reader has been tested on (2026-11-27): an MS2130 stick that uses
+/// MacroSilicon's second vendor id.
+const TESTED_STICK: UsbIds = UsbIds { vendor_id: 0x345f, product_id: 0x2133 };
 /// MS2130 product id.
 const MS2130_PRODUCT_ID: u16 = 0x2130;
 /// MS2131 product id (MS2130 variant with the same factory interface).
@@ -31,8 +40,14 @@ const MS2131_PRODUCT_ID: u16 = 0x2131;
 pub enum ProbeSupport {
     /// No known vendor interface. The UI shows "unknown".
     NotAvailable,
-    /// A vendor interface exists but PortaCap does not read it yet.
-    KnownButNotImplemented {
+    /// A vendor interface exists but nobody has tested PortaCap's reader on this model, so
+    /// it is left alone.
+    KnownButUntested {
+        /// Chip name, for the UI.
+        chip: &'static str,
+    },
+    /// The input timing is read from this model.
+    Readable {
         /// Chip name, for the UI.
         chip: &'static str,
     },
@@ -45,9 +60,13 @@ impl ProbeSupport {
             Self::NotAvailable => {
                 "This device does not report its HDMI input over USB.".to_string()
             }
-            Self::KnownButNotImplemented { chip } => format!(
-                "{chip}: HDMI input timing can be read through the chip's factory HID \
-                 interface. Not implemented yet (experimental, read-only when added)."
+            Self::KnownButUntested { chip } => format!(
+                "{chip}: the chip has a factory HID interface, but PortaCap has not been \
+                 tested with it on this model and does not read it."
+            ),
+            Self::Readable { chip } => format!(
+                "{chip}: HDMI input timing is read through the chip's factory HID interface \
+                 (experimental, read commands only, Windows only so far)."
             ),
         }
     }
@@ -56,45 +75,44 @@ impl ProbeSupport {
 /// Looks up probe support for a capture device.
 pub fn supported_probe(usb_ids: Option<UsbIds>) -> ProbeSupport {
     let Some(ids) = usb_ids else { return ProbeSupport::NotAvailable };
+    if ids == TESTED_STICK {
+        return ProbeSupport::Readable { chip: "MS2130" };
+    }
     if !ids.is_macrosilicon() {
         return ProbeSupport::NotAvailable;
     }
     match ids.product_id {
-        MS2130_PRODUCT_ID => ProbeSupport::KnownButNotImplemented { chip: "MS2130" },
-        MS2131_PRODUCT_ID => ProbeSupport::KnownButNotImplemented { chip: "MS2131" },
+        MS2130_PRODUCT_ID => ProbeSupport::KnownButUntested { chip: "MS2130" },
+        MS2131_PRODUCT_ID => ProbeSupport::KnownButUntested { chip: "MS2131" },
         _ => ProbeSupport::NotAvailable,
     }
-}
-
-/// Reads the HDMI input timing. Always `None` today; see the crate docs.
-///
-/// Kept as the single entry point so the app's call site does not change
-/// when the read-only MS2130 reader lands.
-pub fn read_input_timing(_usb_ids: Option<UsbIds>) -> Option<VendorTiming> {
-    None
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn only_ms2130_family_is_known() {
-        let ms2130 = UsbIds { vendor_id: 0x534d, product_id: 0x2130 };
-        let ms2109 = UsbIds { vendor_id: 0x534d, product_id: 0x2109 };
-        let elgato = UsbIds { vendor_id: 0x0fd9, product_id: 0x0066 };
-        assert!(matches!(
-            supported_probe(Some(ms2130)),
-            ProbeSupport::KnownButNotImplemented { chip: "MS2130" }
-        ));
-        assert_eq!(supported_probe(Some(ms2109)), ProbeSupport::NotAvailable);
-        assert_eq!(supported_probe(Some(elgato)), ProbeSupport::NotAvailable);
-        assert_eq!(supported_probe(None), ProbeSupport::NotAvailable);
+    fn probe(vendor_id: u16, product_id: u16) -> ProbeSupport {
+        supported_probe(Some(UsbIds { vendor_id, product_id }))
     }
 
     #[test]
-    fn reader_is_inert_until_verified() {
-        let ms2130 = UsbIds { vendor_id: 0x534d, product_id: 0x2130 };
-        assert_eq!(read_input_timing(Some(ms2130)), None);
+    fn only_the_tested_stick_is_readable() {
+        assert_eq!(probe(0x345f, 0x2133), ProbeSupport::Readable { chip: "MS2130" });
+        assert_eq!(probe(0x345f, 0x2130), ProbeSupport::NotAvailable);
+        assert_eq!(probe(0x534d, 0x2133), ProbeSupport::NotAvailable);
+    }
+
+    #[test]
+    fn untested_ms213x_models_are_known_but_left_alone() {
+        assert_eq!(probe(0x534d, 0x2130), ProbeSupport::KnownButUntested { chip: "MS2130" });
+        assert_eq!(probe(0x534d, 0x2131), ProbeSupport::KnownButUntested { chip: "MS2131" });
+    }
+
+    #[test]
+    fn other_devices_have_no_probe() {
+        assert_eq!(probe(0x534d, 0x2109), ProbeSupport::NotAvailable);
+        assert_eq!(probe(0x0fd9, 0x0066), ProbeSupport::NotAvailable);
+        assert_eq!(supported_probe(None), ProbeSupport::NotAvailable);
     }
 }

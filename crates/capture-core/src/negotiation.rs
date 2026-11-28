@@ -7,10 +7,12 @@
 //! 2. Smooth play beats everything else: a mode that reaches the "playable"
 //!    frame rate (60 fps, or the display refresh if lower) beats one that
 //!    does not. A raw 1080p at 10 fps over USB 2 is useless for games.
-//! 3. Raw (uncompressed) beats MJPEG, because MJPEG adds decode time and
+//! 3. When the HDMI input's resolution is known, a mode of exactly that size
+//!    beats one that would make the device scale the picture.
+//! 4. Raw (uncompressed) beats MJPEG, because MJPEG adds decode time and
 //!    artifacts.
-//! 4. Closer to the preferred resolution, then larger, then faster, then the
-//!    format GPUI can draw most cheaply.
+//! 5. Closer to the target resolution (the input's, else the preferred one),
+//!    then faster, then larger, then the format GPUI can draw most cheaply.
 
 use crate::fourcc::FourCc;
 use crate::video_mode::{FrameRateRange, VideoMode};
@@ -37,6 +39,9 @@ pub struct SavedMode {
 pub struct NegotiationPreferences {
     /// Preferred width and height, if any. `None` means "largest playable".
     pub preferred_resolution: Option<(u32, u32)>,
+    /// Width and height arriving at the device's HDMI input, when it can be read. Takes the
+    /// place of `preferred_resolution`, and a mode of this size beats a raw one of another.
+    pub input_resolution: Option<(u32, u32)>,
     /// Highest useful frame rate: the display's refresh rate.
     pub display_refresh_hz: f64,
     /// Whether MJPEG modes may be chosen at all.
@@ -49,6 +54,7 @@ impl Default for NegotiationPreferences {
     fn default() -> Self {
         Self {
             preferred_resolution: Some((1920, 1080)),
+            input_resolution: None,
             display_refresh_hz: 60.0,
             allow_compressed: true,
             saved_mode: None,
@@ -185,13 +191,18 @@ fn best_range_under(mode: &VideoMode, fps_ceiling: f64) -> Option<FrameRateRange
 }
 
 /// Ranking key for one candidate. Fields compare in declaration order.
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "yes-or-no rules of one ranking, compared in order"
+)]
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct ModeScore {
     is_playable: bool,
+    matches_input_resolution: bool,
     is_uncompressed: bool,
-    matches_preferred_resolution: bool,
-    /// Negative distance from the preferred pixel count, so closer is larger.
-    closeness_to_preferred: i64,
+    matches_target_resolution: bool,
+    /// Negative distance from the target pixel count, so closer is larger.
+    closeness_to_target: i64,
     fps_millis: u64,
     pixel_count: u64,
     format_rank: u8,
@@ -204,21 +215,18 @@ impl ModeScore {
         preferences: &NegotiationPreferences,
         playable_fps: f64,
     ) -> Self {
-        let preferred_pixels = preferences
-            .preferred_resolution
-            .map(|(width, height)| u64::from(width) * u64::from(height));
-        let matches_preferred_resolution = preferences
-            .preferred_resolution
-            .is_some_and(|(width, height)| mode.width == width && mode.height == height);
-        let closeness_to_preferred = preferred_pixels.map_or(0, |preferred| {
-            let distance = mode.pixel_count().abs_diff(preferred);
+        let has_size = |(width, height)| mode.width == width && mode.height == height;
+        let target = preferences.input_resolution.or(preferences.preferred_resolution);
+        let closeness_to_target = target.map_or(0, |(width, height)| {
+            let distance = mode.pixel_count().abs_diff(u64::from(width) * u64::from(height));
             -i64::try_from(distance).unwrap_or(i64::MAX)
         });
         Self {
             is_playable: range.max_fps >= playable_fps,
+            matches_input_resolution: preferences.input_resolution.is_some_and(has_size),
             is_uncompressed: !mode.is_compressed(),
-            matches_preferred_resolution,
-            closeness_to_preferred,
+            matches_target_resolution: target.is_some_and(has_size),
+            closeness_to_target,
             // Rounded to whole millihertz so the score can be `Ord`.
             fps_millis: (range.max_fps * 1000.0).round() as u64,
             pixel_count: mode.pixel_count(),
@@ -309,6 +317,65 @@ mod tests {
         };
         let choice = choose_mode(&ms2130_modes(), &preferences).expect("a mode");
         assert_eq!(choice.mode.index, 0);
+    }
+
+    fn for_input(width: u32, height: u32) -> NegotiationPreferences {
+        NegotiationPreferences {
+            input_resolution: Some((width, height)),
+            ..NegotiationPreferences::default()
+        }
+    }
+
+    #[test]
+    fn captures_at_the_input_resolution() {
+        for (width, height, index) in [(1920, 1080, 0), (1280, 720, 1)] {
+            let choice = choose_mode(&ms2130_modes(), &for_input(width, height)).expect("a mode");
+            assert_eq!(choice.mode.index, index, "{width}×{height}");
+        }
+    }
+
+    #[test]
+    fn a_compressed_mode_of_the_input_size_beats_a_scaled_raw_one() {
+        let mut modes = ms2130_modes();
+        modes.push(mode(5, 2560, 1440, FourCc::MJPEG, 60.0));
+        let choice = choose_mode(&modes, &for_input(2560, 1440)).expect("a mode");
+        assert_eq!(choice.mode.index, 5);
+    }
+
+    #[test]
+    fn an_input_size_only_offered_at_a_slow_rate_is_scaled_instead() {
+        // 1440p and 4K stop at 30 fps here, and smooth play beats the matching size.
+        let choice = choose_mode(&ms2130_modes(), &for_input(3840, 2160)).expect("a mode");
+        assert!(choice.requested_fps() >= PLAYABLE_FPS);
+    }
+
+    #[test]
+    fn an_unoffered_input_size_gets_the_closest_raw_mode() {
+        let choice = choose_mode(&ms2130_modes(), &for_input(720, 480)).expect("a mode");
+        assert_eq!(choice.mode.index, 1, "720p is closest to 480p");
+    }
+
+    #[test]
+    fn refusing_compression_holds_for_the_input_size_too() {
+        let preferences =
+            NegotiationPreferences { allow_compressed: false, ..for_input(2560, 1440) };
+        let choice = choose_mode(&ms2130_modes(), &preferences).expect("a mode");
+        assert!(!choice.mode.is_compressed());
+    }
+
+    #[test]
+    fn saved_mode_wins_over_the_input_resolution() {
+        let preferences = NegotiationPreferences {
+            saved_mode: Some(SavedMode {
+                width: 1280,
+                height: 720,
+                pixel_format: "yuvs".into(),
+                fps: 60.0,
+            }),
+            ..for_input(1920, 1080)
+        };
+        let choice = choose_mode(&ms2130_modes(), &preferences).expect("a mode");
+        assert_eq!(choice.mode.index, 1);
     }
 
     #[test]

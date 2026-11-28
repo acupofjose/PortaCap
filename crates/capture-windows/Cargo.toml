@@ -17,10 +17,12 @@ tracing.workspace = true
 # The same `windows` release gpui-pre-windows uses, so it is compiled once. `windows-core`
 # is its core crate, named here because `#[implement]` writes paths to it.
 [target.'cfg(target_os = "windows")'.dependencies]
+signal-probe.workspace = true
 windows-core = "0.62"
 windows = { version = "0.62", features = [
     "Wdk_System_SystemServices",
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_HumanInterfaceDevice",
     "Win32_Devices_Properties",
     "Win32_Devices_Usb",
     "Win32_Foundation",

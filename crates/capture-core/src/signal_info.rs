@@ -133,6 +133,9 @@ impl SignalReport {
         let presence = presence_from(cadence, is_capturing);
         let source_fps =
             (presence == SignalPresence::Live).then(|| snap_to_common_rate(cadence.content_fps));
+        // The chip may keep the last input's timing after the picture is gone (not tried),
+        // so it is only shown next to a picture.
+        let vendor_timing = vendor_timing.filter(|_| presence == SignalPresence::Live);
         let input_resolution_confidence =
             if vendor_timing.is_some() { Confidence::Experimental } else { Confidence::Unknown };
         Self {
@@ -165,8 +168,7 @@ impl SignalReport {
                 timing.height,
                 timing.refresh_hz
             )),
-            None => lines
-                .push("HDMI input: unknown (this device does not report it over USB)".to_string()),
+            None => lines.push("HDMI input: unknown".to_string()),
         }
         lines.push("HDCP state and EDID: not reported over UVC".to_string());
         lines
@@ -260,6 +262,16 @@ mod tests {
         let report = SignalReport::infer(&live_cadence(), None, Some(timing), true);
         assert_eq!(report.input_resolution_confidence, Confidence::Experimental);
         assert!(report.describe().iter().any(|line| line.contains("1920×1080")));
+    }
+
+    #[test]
+    fn vendor_timing_is_dropped_without_a_picture() {
+        let timing =
+            VendorTiming { width: 1920, height: 1080, refresh_hz: 59.94, pixel_clock_mhz: None };
+        let cadence = CadenceSnapshot { is_recent_picture_blank: true, ..live_cadence() };
+        let report = SignalReport::infer(&cadence, None, Some(timing), true);
+        assert_eq!(report.vendor_timing, None);
+        assert_eq!(report.input_resolution_confidence, Confidence::Unknown);
     }
 
     #[test]

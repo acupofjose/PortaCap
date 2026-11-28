@@ -7,8 +7,8 @@ use crate::platform::{CaptureRequest, CaptureSinks, RunningCapture, StartReport}
 use audio_core::{AudioQuirk, find_matching_audio_device};
 use audio_passthrough::{AudioPassthrough, AudioSource, PassthroughControl};
 use capture_core::{
-    CaptureDevice, ModeChoice, NegotiationPreferences, UsbSpeed, VideoMode, choose_mode,
-    looks_like_usb2_link,
+    CaptureDevice, ModeChoice, NegotiationPreferences, UsbSpeed, VendorTiming, VideoMode,
+    choose_mode, looks_like_usb2_link,
 };
 use fake_capture::Scenario;
 
@@ -33,6 +33,11 @@ pub struct ActiveCapture {
     /// True if the link is USB 2 or slower: from the real speed when known, else guessed
     /// from the mode list.
     pub looks_like_usb2: bool,
+    /// The HDMI input timing read just before capture started, where it can be read.
+    pub input_timing: Option<VendorTiming>,
+    /// The input resolution known when the mode was chosen: that timing's, else the last one
+    /// read before.
+    pub input_resolution: Option<(u32, u32)>,
     /// Audio for this device.
     pub audio: AudioState,
     /// Keeps the session running; dropping it stops capture.
@@ -60,6 +65,8 @@ pub struct StartPlan {
     pub mode_override: Option<ModeChoice>,
     /// Negotiation preferences from settings.
     pub preferences: NegotiationPreferences,
+    /// The input resolution last read from this device, used if reading it now fails.
+    pub known_input_resolution: Option<(u32, u32)>,
     /// Audio input the user paired with this device before.
     pub remembered_audio_input: Option<String>,
     /// Set when running the fake device.
@@ -88,9 +95,17 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
         None => platform::find_video_device_modes(&plan.device.unique_id)
             .ok_or_else(|| format!("{} is no longer connected", plan.device.name))?,
     };
+    // Read before capture starts: the chip stops delivering video while it answers.
+    let input_timing = match plan.fake_scenario {
+        Some(_) => None,
+        None => platform::read_hdmi_input(&plan.device),
+    };
+    let input_resolution =
+        input_timing.map(|timing| (timing.width, timing.height)).or(plan.known_input_resolution);
+    let preferences = NegotiationPreferences { input_resolution, ..plan.preferences };
     let choice = plan
         .mode_override
-        .or_else(|| choose_mode(&modes, &plan.preferences))
+        .or_else(|| choose_mode(&modes, &preferences))
         .ok_or_else(|| format!("{} offers no usable video mode", plan.device.name))?;
 
     let (capture, report) = match plan.fake_scenario {
@@ -120,6 +135,8 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
         modes,
         choice,
         report,
+        input_timing,
+        input_resolution,
         audio,
         _capture: capture,
     })

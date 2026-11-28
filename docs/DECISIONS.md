@@ -53,12 +53,37 @@ its own optimised path, and delivers IOSurface-backed buffers that Metal can sam
 copy. `video_view.rs` still checks the format of every frame and skips (with one log line)
 anything else, because the wrong format makes GPUI abort the process.
 
-## D-007 — MS2130 HDMI probe: allow-list only, no wire protocol yet
+## D-007 — MS2130 HDMI probe: allow-list, read command only
 
 The MS2130's factory HID interface can read the HDMI input timing, but the same interface can
-write flash. Sending unverified bytes to a user's capture stick risks bricking it. The crate
-reports *that* a probe is possible; the reader lands only after checking the referenced
-projects' commands and licences on a spare device.
+write flash. Sending unverified bytes to a user's capture stick risks bricking it. At first the
+crate only reported *that* a probe was possible, and the reader was to land only after checking
+the referenced projects' commands and licences on a spare device.
+
+**Updated 2026-11-27: the reader is in, on Windows.** The owner approved testing on their own
+stick (345f:2133) instead of a spare. A read-only script, then this reader's addresses,
+matched the console's own video information at 2560×1440 and followed it to 1920×1080.
+
+- **Command:** HID feature report 1, `0xB5` (read memory) and an address. It is the only
+  command in the code; `ReadRequest` and `TimingRegister` cannot express another.
+- **Devices:** only 345f:2133, only an interface with usage `FF00:0001` and 4096-byte feature
+  reports. 534d:2130 and 534d:2131 stay listed as untested and are not read.
+- **Trust:** the addresses are reverse-engineered, so a reading is shown only if totals, the
+  second copies of the size, the line period and the ranges all agree, and only next to a live
+  picture. It is labelled experimental.
+- **Traffic, and why so little:** the chip stops delivering video while it answers. Streaming
+  1080p, one register read took about 8 ms and the eight of a full reading about 60 ms, with
+  gaps up to 83 ms and about three frames lost per reading; in the app, polling every 2 s
+  lowered 144 fps arriving to 141.6. So there is no periodic reading. The input is read just
+  before a capture starts, every 2 s while the picture is black or stopped, and twice more
+  once it is back. A source that changed resolution without ever interrupting the picture
+  would go unnoticed.
+- **Sources:** addresses and format from github.com/rhgndf/ms2130-video-analyzer (no licence
+  file; only the facts are used, no code), report id 1 as in
+  github.com/danilobreda/ms2131-1440p-firmware (MIT). No code was copied from either.
+- **Layout:** protocol and decoding in `signal-probe` (portable, tested); the Windows
+  transport in `capture-windows`, which therefore depends on `signal-probe`. Not written for
+  macOS.
 
 ## D-008 — Every capture session owns a thread
 
@@ -73,6 +98,13 @@ The spec's order was "raw before MJPEG". On USB 2 sticks that picks raw 1080p at
 which is unplayable. `capture-core::negotiation` first prefers modes that reach about 60 fps,
 then raw over MJPEG, then the preferred resolution. Tests cover MS2109 (USB 2) and MS2130
 (USB 3) mode lists.
+
+**Added 2026-11-27: automatic mode follows the HDMI input** (owner's request), where it can
+be read (D-007). Among playable modes one of exactly the input's size now wins, even if it is
+MJPEG and a raw mode of another size exists, so the device does not scale the picture. Without
+an exact match, the input's size replaces the preferred 1080p. A hand-picked mode still wins
+and is never changed. While running, a new size read twice in a row restarts the capture
+(`capture_core::InputResolutionFollower`). The frame rate is chosen as before.
 
 ## D-010 — Bundle by script, not `cargo-bundle`
 

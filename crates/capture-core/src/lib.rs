@@ -14,6 +14,7 @@ pub mod device;
 pub mod error;
 pub mod fake_device;
 pub mod fourcc;
+pub mod input_follow;
 pub mod luma_plane;
 pub mod mailbox;
 pub mod native_media_type;
@@ -32,6 +33,7 @@ pub use device::{CaptureDevice, UsbIds, device_to_start};
 pub use error::CaptureError;
 pub use fake_device::{FAKE_DEVICE_ID, fake_device, fake_device_modes, fake_devices};
 pub use fourcc::FourCc;
+pub use input_follow::InputResolutionFollower;
 pub use luma_plane::{BLANK_LUMA_MAX, LumaPlane, LumaSummary};
 pub use mailbox::FrameMailbox;
 pub use native_media_type::{

@@ -21,7 +21,7 @@ fn to_wide(text: &str) -> Vec<u16> {
 }
 
 /// One device in the tree (a `DEVINST` handle).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DeviceNode(u32);
 
 impl DeviceNode {
@@ -104,11 +104,24 @@ impl DeviceNode {
     }
 }
 
+/// The paths of every present interface of `class` in the system, each NUL-terminated.
+/// Empty if Windows cannot list them.
+pub(crate) fn present_interface_paths(class: &GUID) -> Vec<Vec<u16>> {
+    // A null instance id asks about all devices.
+    interface_list(class, PCWSTR::null()).map(|list| split_list(&list)).unwrap_or_default()
+}
+
 /// The first present interface of `class` that belongs to the device `instance_id`.
 fn first_interface_path(class: &GUID, instance_id: PCWSTR) -> Option<Vec<u16>> {
+    split_list(&interface_list(class, instance_id)?).into_iter().next()
+}
+
+/// The present interfaces of `class` for `instance_id` (null for all devices), as Windows
+/// gives them: NUL-terminated strings followed by an empty one.
+fn interface_list(class: &GUID, instance_id: PCWSTR) -> Option<Vec<u16>> {
     let flags = CM_GET_DEVICE_INTERFACE_LIST_PRESENT;
     let mut length = 0_u32;
-    // SAFETY: valid pointers; `instance_id` is NUL-terminated and outlives the call.
+    // SAFETY: valid pointers; `instance_id` is null or NUL-terminated and outlives the call.
     let result =
         unsafe { CM_Get_Device_Interface_List_SizeW(&raw mut length, class, instance_id, flags) };
     if result != CR_SUCCESS {
@@ -117,16 +130,16 @@ fn first_interface_path(class: &GUID, instance_id: PCWSTR) -> Option<Vec<u16>> {
     let mut list = vec![0_u16; length as usize];
     // SAFETY: as above; the function writes at most the length of `list`.
     let result = unsafe { CM_Get_Device_Interface_ListW(class, instance_id, &mut list, flags) };
-    if result != CR_SUCCESS {
-        return None;
-    }
-    first_of_list(&list)
+    (result == CR_SUCCESS).then_some(list)
 }
 
-/// The first string of a list of NUL-terminated strings that ends with an empty one.
-fn first_of_list(list: &[u16]) -> Option<Vec<u16>> {
-    let end = list.iter().position(|&unit| unit == 0).filter(|&end| end > 0)?;
-    Some(list[..=end].to_vec())
+/// The strings of a list of NUL-terminated strings that ends with an empty one, each keeping
+/// its terminator.
+fn split_list(list: &[u16]) -> Vec<Vec<u16>> {
+    list.split_inclusive(|&unit| unit == 0)
+        .take_while(|text| text.len() > 1 && text.ends_with(&[0]))
+        .map(<[u16]>::to_vec)
+        .collect()
 }
 
 #[cfg(test)]
@@ -134,10 +147,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_first_string_of_a_list_keeps_its_terminator() {
-        assert_eq!(first_of_list(&[65, 66, 0, 67, 0, 0]), Some(vec![65, 66, 0]));
-        assert_eq!(first_of_list(&[0]), None);
-        assert_eq!(first_of_list(&[]), None);
+    fn each_string_of_a_list_keeps_its_terminator() {
+        assert_eq!(split_list(&[65, 66, 0, 67, 0, 0]), vec![vec![65, 66, 0], vec![67, 0]]);
+        assert_eq!(split_list(&[0]).len(), 0);
+        assert_eq!(split_list(&[]).len(), 0);
+        assert_eq!(split_list(&[65]).len(), 0, "an unterminated string is not used");
     }
 
     #[test]
