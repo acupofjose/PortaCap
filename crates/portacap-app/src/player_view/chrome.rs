@@ -6,7 +6,7 @@
 //! menus, and the settings sheet offers what only a menu would otherwise reach in full screen.
 //! The settings sheet is drawn here too, over everything under the title bar.
 
-use capture_core::{NegotiationOutcome, SignalReport};
+use capture_core::{NegotiationOutcome, SignalReport, mode_summary};
 use std::time::Duration;
 
 use gpui::{
@@ -236,6 +236,11 @@ impl PlayerView {
         buttons
     }
 
+    /// Gives the keyboard back to the player, so its shortcuts work.
+    pub(crate) fn focus_player(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_handle.focus(window, cx);
+    }
+
     /// Gives the player the keyboard focus if it is on nothing the player contains. An open
     /// dialog keeps its focus.
     fn focus_player_if_outside(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -291,7 +296,8 @@ impl PlayerView {
             return if self.is_starting { "Starting capture…" } else { "No capture device" }
                 .to_string();
         };
-        let mut parts = vec![active.device.name.clone(), active.report.active_mode.to_string()];
+        let mode = mode_summary(&active.report.active_mode, active.report.active_fps);
+        let mut parts = vec![active.device.name.clone(), mode];
         if let Some(speed) = active.usb_speed {
             parts.push(speed.label().to_string());
         }

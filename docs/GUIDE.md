@@ -4,7 +4,8 @@
 
 - Finds capture devices and follows them as you plug them in and out.
 - Reads every video mode the device offers and picks the best one for games: smooth 60 fps
-  first, raw over MJPEG, 1080p preferred. Or step through modes by hand (`V`).
+  first, raw over MJPEG, 1080p preferred. Or pick the resolution, refresh rate and codec
+  yourself (see [Video mode](#video-mode)).
 - Tells you what it knows about the HDMI signal (and what macOS cannot tell anyone).
 - Plays the device's audio with drift correction, so the delay stays put over hours. Fixes the
   MS2109 "96 kHz mono" audio bug automatically.
@@ -31,6 +32,29 @@ PortaCap remembers the window size and where you dragged the stats overlay. The 
 has Report an Issue (opens the GitHub issues page), Open Source Licenses, Check for Updates
 (asks GitHub for the newest release; nothing is checked unless you choose it) and About, which
 shows the version and build and can copy them for a bug report.
+
+## Video mode
+
+Settings › Video has a **Choose automatically** switch and three lists:
+
+1. **Resolution**: every picture size the device offers.
+2. **Refresh rate**: the frame rates it offers at that size.
+3. **Codec**: the formats it offers at that size and rate, for example NV12 (raw) or MJPEG
+   (compressed).
+
+Point at or click the **?** beside Codec to read what each of the device's codecs costs and
+which one is recommended at the size and rate picked. In short: NV12 when it is offered, then
+YUV 4:2:2, and MJPEG when it is the only way to get the size or rate you want.
+
+While automatic is on, the lists show the mode PortaCap picked. Changing any of them turns
+automatic off, and the choice is remembered for that device model. Changing the resolution or
+refresh rate keeps your other choices where the device offers the combination, and otherwise
+moves to the nearest refresh rate and the best codec it does offer. A rate or codec that is
+missing from a list belongs to another combination: pick the resolution first, then the rate,
+then the codec. Switch **Choose automatically** back on (or press `⇧V`) to let PortaCap pick
+again; switching it off keeps the mode in use.
+
+`V` still steps through the device's modes one by one, each at its fastest rate.
 
 ## Travel tips
 

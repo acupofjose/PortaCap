@@ -8,6 +8,7 @@
 pub mod cadence;
 pub mod capture_request;
 pub mod captured_frame;
+pub mod codec_help;
 pub mod colour_range;
 pub mod delivery;
 pub mod device;
@@ -17,6 +18,7 @@ pub mod fourcc;
 pub mod input_follow;
 pub mod luma_plane;
 pub mod mailbox;
+pub mod mode_selection;
 pub mod native_media_type;
 pub mod negotiation;
 pub mod nv12_image;
@@ -36,6 +38,10 @@ pub use fourcc::FourCc;
 pub use input_follow::InputResolutionFollower;
 pub use luma_plane::{BLANK_LUMA_MAX, LumaPlane, LumaSummary};
 pub use mailbox::FrameMailbox;
+pub use mode_selection::{
+    ModeChange, ModeOptions, Resolution, apply_mode_change, frame_rate_label, mode_summary,
+    pixel_format_labels,
+};
 pub use native_media_type::{
     NativeMediaType, native_type_for_choice, video_modes_from_native_types,
 };
@@ -48,4 +54,4 @@ pub use signal_info::{
     Confidence, NO_PICTURE_GRACE_MS, NoPictureGate, SignalPresence, SignalReport, VendorTiming,
 };
 pub use usb_link::{UsbLocation, UsbSpeed};
-pub use video_mode::{FrameDuration, FrameRateRange, VideoMode};
+pub use video_mode::{FrameDuration, FrameRateRange, VideoMode, is_same_frame_rate};

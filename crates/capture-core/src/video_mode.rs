@@ -4,6 +4,15 @@ use std::fmt;
 
 use crate::fourcc::FourCc;
 
+/// Two frame rates closer than this are the same rate. Devices round the same rate in
+/// slightly different ways; 59.94 and 60 stay apart.
+const SAME_RATE_TOLERANCE_FPS: f64 = 0.05;
+
+/// True if `first_fps` and `second_fps` name the same frame rate.
+pub fn is_same_frame_rate(first_fps: f64, second_fps: f64) -> bool {
+    (first_fps - second_fps).abs() < SAME_RATE_TOLERANCE_FPS
+}
+
 /// An exact frame duration as a rational number of seconds (`value / timescale`).
 ///
 /// We keep the exact numbers AVFoundation gives us. Capture cards often say

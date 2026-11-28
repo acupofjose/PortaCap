@@ -45,8 +45,8 @@ without a Mac**. So:
 ## Settings sheet, title bar and status bar
 
 Press `,` (or `⌘,`, or the gear in the title bar; in full screen the "Settings" button at the
-bottom left) to slide in the settings sheet from the left. Tabs: **Video** (capture device, video
-mode or automatic), **Picture** (scaling, aspect, frame-rate ceiling, compressed modes), **Audio**
+bottom left) to slide in the settings sheet from the left. Tabs: **Video** (capture device; video
+mode: automatic switch and resolution, refresh rate and codec selects, D-019), **Picture** (scaling, aspect, frame-rate ceiling, compressed modes), **Audio**
 (audio input or automatic, sound, volume, delay), **Info** (stats overlay switch, device / HDMI
 signal / audio details, shortcuts). Choices save to `settings.json` at once. Esc, the ✕ or a
 click beside the sheet closes it, and it slides out as it slid in. Code: `settings_sheet.rs`
@@ -107,6 +107,60 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
 - 2026-11-27, **HDMI input timing read and followed (Windows)** (D-007, D-009; same PC and stick, PlayStation 5). A read-only script matched the console's video information at 2560×1440 59.94 Hz and followed it to 1920×1080. Reading stalls the stick's video (about 60 ms and three frames per full reading; 141.6 against 144.0 fps arriving with a reading every 2 s), so the app reads only before a capture starts and around interruptions of the picture. One 30 s release run in automatic mode with a 1080p input: 1920×1080 NV12 chosen, `Exact`, input read once at start, 59.9 fps arriving, 0 skipped, 0 lost pictures; the under-delivery warning still shows (120 fps mode, 60 fps source). Unit tests, clippy and fmt pass. **Not yet checked at that point:** following a resolution change (see the next entry), unplugged HDMI, interlaced input, HDR or HDCP effects, the settings sheet's text on screen, effect of a reading on audio, anything on macOS (not compiled since this change).
 - 2026-11-27, user run, **automatic mode follows the input**: confirmed working. Log: Shift+V switched a saved 1440p mode to automatic (1080p chosen, `Exact`); 1080p → 1440p and back each restarted capture in the matching mode, `Exact`, about 2 s and 4 s after the picture was interrupted. All four resolution changes in two runs interrupted the picture long enough to be noticed (two of them under a saved mode, which correctly stayed). Some interruptions looked short (about 0.3 s between log lines, near the 0.25 s check interval), so a shorter one could be missed. Frame rate delivered at 1440p was not measured.
 - 2026-11-27, user report, **sound on Windows**: the stick's audio was heard through PortaCap (same PC and stick; length of the session and output device not recorded). The audio underruns above remain open.
+- 2026-11-27, **video mode as three selects** (D-019): the mode list in Settings › Video is now an
+  automatic switch plus resolution, refresh rate and codec selects; the status bar names the
+  rate in use. Windows: fmt, clippy (`-D warnings`) and all tests pass, including grouping and
+  fallback tests in `capture-core` and headless app tests that click a select, pick a row with
+  the keyboard and then use `V`, `⇧V`, `↑` and `Esc` on the fake device.
+  Then checked on screen (release build, 1280×720 window, mouse, temporary muted settings):
+  on the fake device, resolution and rate picks, the codec moving to MJPEG at 30 fps, `Esc`,
+  `V`, `⇧V`, `,` and switching automatic off; on the stick, the resolution list (11 sizes,
+  opening upwards) and rate list (6 to 240 fps at 1080p) drawn in full, picks of 1080p and
+  60 fps, and automatic returning to 1440p. Found: at 1080p 60 the codec list had an entry
+  shown as `????` (most likely RGB24, from the code and `ffmpeg -list_options`); picking it
+  streamed NV12 with the "Device chose a different mode" warning (fixed in the next entry).
+  **Not checked:** a list long enough to scroll, the MJPEG and YUV 4:2:2 picks on the stick,
+  the picture by eye in each mode, full screen, and anything on macOS (not compiled).
+- 2026-11-27, **unnamed format hidden and codec help added** (D-019): Windows formats without a
+  four-character code are left out of the mode list, and a "?" beside Codec opens a card about
+  each codec with a recommendation. Windows: fmt, clippy (`-D warnings`) and all tests pass,
+  including a headless app test that opens the card by pointing, clicks, and closes it by
+  moving away. A temporary program listing the stick's modes (read only) showed 32 modes in
+  YUY2, NV12 and MJPEG and none unnamed.
+  Then checked on screen (release build, same PC and stick, PlayStation 5 sending 4K, 1280×720
+  window, temporary muted settings): the card drew in full above the "?", opened by pointing
+  and by clicking, stayed while the pointer was on it and closed when it left; at 4K60 it
+  marked YUV 4:2:2 as not offered and NV12 as recommended, at 1080p60 all three were offered;
+  the 1080p60 codec list read NV12, YUV 4:2:2 and MJPEG only. **Open:** at 1080p60, picking
+  MJPEG and picking YUV 4:2:2 each streamed NV12 (log: "the device streams another format than
+  the chosen one"; status bar warning), as the saved MJPEG modes in a later entry did (fixed
+  in the next entry). **Not checked:** the picture by eye in each mode, full screen, and
+  anything on macOS (not compiled).
+- 2026-11-27, **picked codec now streamed on Windows** (D-018; same PC and stick, PlayStation 5
+  sending 4K). The device format is now set with `SetNativeMediaType`. A scratch program using
+  `capture-windows` started each of the stick's 32 modes at its fastest and slowest rate for
+  2.5 s: all 64 reported the chosen format, size and rate (`Exact`), MJPEG and YUY2 included,
+  and 52 delivered frames, 51 of them close to the rate (6 fps modes arrived at 5). The other,
+  3840×2160 MJPEG at 60, gave 11 fps in that pass, then 59.9 fps in two 8 s runs, with 50, 30,
+  25 and 15 also at their rates. fmt, clippy (`-D warnings`) and all tests pass. **Open:** every 800×600 and 1360×768
+  mode, NV12 included, delivers no picture. The stick sends frames; the rows are padded to 832
+  and 1408 bytes, and `copy_frame` takes the shorter unpadded length for the locked buffer, so
+  the copy refuses them. The same read of the buffer was there before this change.
+  **Not checked:** the picture by eye, the app's own window after the fix, processor load when
+  decoding MJPEG, other capture devices, and anything on macOS (not compiled).
+- 2026-11-27, **800×600 and 1360×768 pictures fixed** (same PC, stick and source). The locked
+  buffer's length now comes from `Lock2DSize`. A test on a buffer made by Media Foundation, with
+  padded and unpadded rows, failed with the old length and passes now; fmt, clippy
+  (`-D warnings`) and all tests pass. The same scratch program then got `Exact` and frames in all
+  64 runs. Four 800×600 and 1360×768 rates were each measured for only 2.5 s; two MJPEG runs
+  that gave 47-48 fps there (1360×768 and 1280×1024 at 60) gave 59.9 in two 8 s runs each.
+  Saved 800×600 and 1360×768 pictures in NV12, YUV 4:2:2 and MJPEG, converted by a script,
+  showed the console's menu whole and undistorted. **Open:** in those pictures and at 1280×720,
+  dark areas of video-range raw frames would be drawn about 6 levels (of 255) darker than the
+  same areas of full-range frames; which the source sent is not known. The ranges are the ones
+  the stick or the reader reports (D-018).
+  **Not checked:** these sizes in the app's own window, the release build on screen after both
+  fixes, other capture devices, and anything on macOS (not compiled).
 - 2026-11-27, Windows, **1440p and 4K mode frame rates** (same PC and stick; release build of 5d58abe; PlayStation 5 sending 2560×1440 at 59.94 Hz; muted unattended runs of 25 s with a saved mode, the first 5 s left out; each mode twice). Arriving fps (medians): 1440p NV12 at 60 → 59.7-59.9; 1440p NV12 at 120 → 120.0, about 59.7 of them different pictures; 4K NV12 at 30 → 30.0; 4K NV12 at 60 → 58.2-58.5; saved MJPEG modes (1440p60 → 59.2-59.9, 4K30 → 30.0, 4K60 → 58.0-58.5) streamed as NV12 with the "Device chose a different mode" notice. At most one lost picture per run. Audio underruns 0-6 per run, except 91 in one 4K30 MJPEG run (6 in the repeat). **Not checked:** the picture by eye, a 4K source, a 120 Hz source.
 - 2026-11-27, Windows, **unplug/replug and a 4K console test** (same PC and stick; release build of 5d58abe; one 77 s session, automatic mode, 2560×1440 NV12 at 120). `hwtest hotplug` rules: **PASS**. The card left twice (about 8 s and 6.5 s); each time video and audio restarted by themselves about 5 s after it reappeared, `Exact`. The user confirmed both were cable pulls, the second while the console was on 4K. Found: after each restart the audio buffer began near 106 ms (12-19 ms in the first start) and fell about 1 ms per second; while disconnected after the second loss the stats line showed `audio_buffer_ms=2482000.0`. Found: during the console's 4K step the HDMI input read **1920×2160** at 59.95 Hz, so automatic mode used 1440p. Likely the reader does not allow for 4K 60 Hz being sent with half the horizontal timing (4:2:0); not proven. Frames kept arriving (120 fps, about 58 different pictures, not black). **Not checked:** the picture or sound by eye and ear, following into a 4K mode.
 - 2026-11-27, **half-width 4K reading fixed in code** (D-007): 1920×2160 and 2048×2160 are now reported as 3840×2160 and 4096×2160. A unit test with halved standard timings failed before the change and passes after it. Then checked on the stick (same PC; release build of 5d58abe plus this fix; PlayStation 5 switched from 1440p to 2160p): the input read 3840×2160 at 59.95 Hz, capture changed to 3840×2160 NV12 at 60 (`Exact`) about 4 s after the picture was interrupted, and the user reported that the picture looked right. About 12 s of steady play at 59.9 fps arriving, 0 audio underruns, 14 lost pictures (all in the last 5 s before quitting), no under-delivery warning. The app was quit about 17 s after the change. **Not checked:** changing back from 4K, sound at 4K by ear, a longer session, 4K at 30 Hz, 4096×2160.

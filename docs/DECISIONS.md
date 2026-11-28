@@ -175,7 +175,7 @@ The sparse grid is still used, only for the repeat-frame fingerprint.
   - Minimum Rust 1.92 and minimum macOS 15, both from gpui-kit's own requirements.
 - **Update rule:** bump `gpui-kit` and `gpui-pre` together, to the pair gpui-kit names. A newer
   `gpui-pre` alone is not supported by gpui-kit. Re-apply the shader patch and re-run M0.
-- **Not yet used:** Select, Slider, Notification.
+- **Not yet used:** Slider, Notification (Select since D-019).
 
 ## D-015 — Settings in a sheet, info in a status bar, kit title bar
 
@@ -304,6 +304,8 @@ Step two, real capture (2026-11-24):
   `MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING` the reader decodes MJPEG and converts
   YUY2 itself. Each capture owns one thread, which copies every frame into an `Nv12Image`
   (`copy_from_strided` drops pitch padding and the extra rows decoders add, 1080 → 1088).
+  The locked buffer's length comes from `IMF2DBuffer2::Lock2DSize` (`frame_copy.rs`):
+  `GetContiguousLength` leaves out row padding, which lost every 800×600 and 1360×768 frame.
 - **Asynchronous reading** (2026-11-27). The first version called `ReadSample` and waited. With
   the MS2130 a waiting read did not return after the source was shut down, so the app could
   not quit. The reader now calls back (`reader_callback.rs`), and the capture thread waits on a
@@ -313,10 +315,16 @@ Step two, real capture (2026-11-24):
   twice the rate and decode that. Without a range, raw NV12 passes through untouched, and the
   reader says which range it delivers (`ColourRange`). The shader and the black-picture check
   follow that range.
+- **The device format is set with `SetNativeMediaType`** (2026-11-27). Selecting it with
+  `SetCurrentMediaType` and then asking for NV12 let the reader move the MS2130 to its own NV12
+  format, so picking MJPEG or YUY2 streamed NV12. A scratch program tried both ways, and setting
+  the format on the media source, a reader without video processing and an output type copied
+  from the native one; only `IMFSourceReaderEx::SetNativeMediaType` kept both MJPEG and YUY2.
 - **Pure parts are portable and tested.** Media Foundation lists one native type per rate;
   `video_modes_from_native_types` groups them into the app's modes, `native_type_for_choice`
   finds the native type again, and `FourCc::from_media_foundation_subtype` maps subtypes
-  (NV12, YUY2, UYVY, MJPG, RGB32) to the codes negotiation already knows.
+  (NV12, YUY2, UYVY, MJPG, RGB32) to the codes negotiation already knows. Other formats that
+  Windows names by number, such as RGB24, are left out of the mode list (D-019).
 - **Hot-plug** uses `CM_Register_Notification` for the camera interface class
   (`KSCATEGORY_VIDEO_CAMERA`); the callback only tells the app to list devices again.
 - **Display awake** uses `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED |
@@ -358,3 +366,36 @@ Step four, the rest (2026-11-27):
   queries, D-007). The pointer is hidden with `SetCursor(None)`, repeated on every draw while
   it should stay hidden, because Windows can bring it back without any mouse movement. Settings are
   saved in `%APPDATA%\PortaCap`. The update check uses the `curl.exe` that comes with Windows.
+
+## D-019 — Three selects for the video mode
+
+- **Want** (owner's request, 2026-11-27): the one long list of modes was hard to read.
+- **We chose:** an automatic switch and three gpui-kit selects, resolution → refresh rate →
+  codec. Each narrows the next: every resolution can be picked, the rates are those of that
+  resolution, the codecs those of that resolution and rate. Only combinations the device offers
+  can be shown (`capture_core::mode_selection`).
+- **Moving the others:** a new resolution or rate keeps the current rate and codec if offered;
+  otherwise it takes the nearest rate (the faster of two equally near) and then the codec that is
+  cheapest to show (`FourCc::preference_rank`).
+- **Rates** are the top rate of each range the device lists, because a capture is locked to the
+  range's shortest frame duration. Rates within 0.05 fps count as one, so 59.94 and 60 stay
+  apart. A saved rate now matches a range that tops out at it before any range that merely
+  covers it, or a saved 30 could come back as 60.
+- **Saved choices** keep their format (size, pixel format, rate). Picking a value locks the
+  mode; switching automatic off locks the mode in use without restarting the capture.
+- **Keyboard:** gpui-kit leaves the focus on a select after its menu closes, where the arrow
+  keys would reopen it, so the focus goes back to the player. It also does if the menu leaves
+  the screen while open. `V` and `⇧V` behave as before.
+- The status bar and the "Mode:" message name the rate in use; the old text showed the fastest
+  rate the mode lists.
+- **Numbered formats are hidden** (owner's request, 2026-11-27). Windows names some formats by
+  a Direct3D number instead of four characters; RGB24 showed as `????`, and picking it on the
+  MS2130 streamed NV12. `video_modes_from_native_types` leaves such formats out, so they are
+  gone from the selects, `V`, automatic choice and saved choices. RGB32 stays (it has a name),
+  and a device that offers nothing else keeps them. A choice saved for a hidden format falls
+  back to automatic choice.
+- **Codec help** (owner's request, 2026-11-27): a "?" beside Codec opens a gpui-kit hover card,
+  so pointing and clicking both work; it cannot be opened from the keyboard. It explains each
+  kind of codec the device offers (`capture_core::codec_help`) and recommends the first in
+  preference order at the picked size and rate. Automatic mode can still take MJPEG, for
+  instance to match the HDMI input's size (D-009).

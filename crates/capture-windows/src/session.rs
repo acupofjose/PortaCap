@@ -11,15 +11,16 @@ use capture_core::{
     StartReport, VideoMode, compare_requested_and_active, native_type_for_choice,
 };
 use windows::Win32::Media::MediaFoundation::{
-    IMF2DBuffer, IMFActivate, IMFMediaType, IMFSample, IMFSourceReaderCallback, MF_MT_FRAME_RATE,
-    MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE,
-    MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR, MFCreateMediaType, MFMediaType_Video,
-    MFVideoFormat_NV12,
+    IMFActivate, IMFMediaType, IMFSample, IMFSourceReader, IMFSourceReaderCallback,
+    IMFSourceReaderEx, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
+    MF_MT_VIDEO_NOMINAL_RANGE, MF_SOURCE_READERF_ENDOFSTREAM, MF_SOURCE_READERF_ERROR,
+    MFCreateMediaType, MFMediaType_Video, MFVideoFormat_NV12,
 };
 use windows::core::Interface;
 
 use crate::com_thread::ComThread;
 use crate::discovery::find_activation;
+use crate::frame_copy::{PictureLayout, copy_picture};
 use crate::media_types::{
     FIRST_VIDEO_STREAM, OpenedSource, describe_media_type, native_media_types,
 };
@@ -69,11 +70,8 @@ pub fn start_capture(
 struct Session {
     activation: IMFActivate,
     opened: OpenedSource,
-    /// Picture size the app asked for.
-    width: usize,
-    height: usize,
-    /// Rows in each buffer's luma plane; decoders may pad (1080 → 1088).
-    plane_rows: usize,
+    /// The picture size the app asked for, and the rows of each buffer.
+    layout: PictureLayout,
     /// Which range the delivered samples use.
     colour_range: ColourRange,
 }
@@ -82,7 +80,7 @@ struct Session {
 struct Configuration {
     /// The native type chosen for the device.
     native: NativeMediaType,
-    /// See [`Session::plane_rows`].
+    /// See [`PictureLayout::plane_rows`].
     plane_rows: usize,
     /// See [`Session::colour_range`].
     colour_range: ColourRange,
@@ -172,7 +170,8 @@ fn set_up(
     let report = StartReport { active_mode, active_fps, outcome };
     let width = request.choice.mode.width as usize;
     let height = request.choice.mode.height as usize;
-    let session = Session { activation, opened, width, height, plane_rows, colour_range };
+    let layout = PictureLayout { width, height, plane_rows };
+    let session = Session { activation, opened, layout, colour_range };
     Ok((session, report))
 }
 
@@ -202,22 +201,11 @@ fn configure(opened: &OpenedSource, choice: &ModeChoice) -> Result<Configuration
         types.iter().find(|native| native.index == index).copied().ok_or_else(mode_not_found)?;
     let setup_failed =
         |error: windows::core::Error| CaptureError::SessionSetupFailed { reason: error.message() };
-    // Setting a native type selects that format on the device itself (MJPEG or raw, size,
-    // rate); the NV12 output type set next makes the reader decode or convert from it.
-    // SAFETY: `reader` is live and `index` came from its own native type list.
-    unsafe {
-        let device_type =
-            opened.reader.GetNativeMediaType(FIRST_VIDEO_STREAM, index).map_err(setup_failed)?;
-        opened
-            .reader
-            .SetCurrentMediaType(FIRST_VIDEO_STREAM, None, &device_type)
-            .map_err(setup_failed)?;
-        let output = nv12_output_type(&native).map_err(setup_failed)?;
-        opened
-            .reader
-            .SetCurrentMediaType(FIRST_VIDEO_STREAM, None, &output)
-            .map_err(setup_failed)?;
-    }
+    select_device_format(&opened.reader, index).map_err(setup_failed)?;
+    let output = nv12_output_type(&native).map_err(setup_failed)?;
+    // SAFETY: `reader` and `output` are live.
+    unsafe { opened.reader.SetCurrentMediaType(FIRST_VIDEO_STREAM, None, &output) }
+        .map_err(setup_failed)?;
     // SAFETY: `reader` is live and its output type is set.
     let current =
         unsafe { opened.reader.GetCurrentMediaType(FIRST_VIDEO_STREAM) }.map_err(setup_failed)?;
@@ -226,6 +214,24 @@ fn configure(opened: &OpenedSource, choice: &ModeChoice) -> Result<Configuration
     let nominal_range = unsafe { current.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE) }.ok();
     let colour_range = ColourRange::from_media_foundation(nominal_range, native.pixel_format);
     Ok(Configuration { native, plane_rows: plane_rows as usize, colour_range })
+}
+
+/// Sets the device to its native type number `index` (MJPEG or raw, size, rate). The output
+/// type set afterwards makes the reader decode or convert from it.
+///
+/// It has to be `SetNativeMediaType`. After selecting the type with `SetCurrentMediaType`,
+/// asking for NV12 output made the reader switch an MS2130 from the chosen MJPEG or YUY2 type to
+/// its NV12 type, so neither could be streamed.
+/// <https://learn.microsoft.com/en-us/windows/win32/api/mfreadwrite/nf-mfreadwrite-imfsourcereaderex-setnativemediatype>
+fn select_device_format(reader: &IMFSourceReader, index: u32) -> windows::core::Result<()> {
+    let extended: IMFSourceReaderEx = reader.cast()?;
+    // SAFETY: `reader` is live and `index` came from its own native type list; the returned
+    // flags only describe changes to the stream, which is configured right after.
+    unsafe {
+        let device_type = reader.GetNativeMediaType(FIRST_VIDEO_STREAM, index)?;
+        extended.SetNativeMediaType(FIRST_VIDEO_STREAM, &device_type)?;
+    }
+    Ok(())
 }
 
 /// An NV12 output type with the device type's size and rate.
@@ -295,35 +301,5 @@ fn handle_answer(session: &Session, sinks: &CaptureSinks, answer: ReadAnswer) ->
 fn copy_frame(sample: &IMFSample, session: &Session) -> Option<Nv12Image> {
     // SAFETY: `sample` is live; the result is a new reference to one contiguous buffer.
     let buffer = unsafe { sample.ConvertToContiguousBuffer() }.ok()?;
-    let buffer: IMF2DBuffer = buffer.cast().ok()?;
-    let mut scanline: *mut u8 = std::ptr::null_mut();
-    let mut pitch = 0_i32;
-    // SAFETY: valid out pointers; unlocked below on every path.
-    unsafe { buffer.Lock2D(&raw mut scanline, &raw mut pitch) }.ok()?;
-    let image = locked_picture(&buffer, scanline, pitch, session);
-    // SAFETY: balances the successful `Lock2D` above.
-    let _ = unsafe { buffer.Unlock2D() };
-    image
-}
-
-/// Reads the picture while `buffer` is locked.
-fn locked_picture(
-    buffer: &IMF2DBuffer,
-    scanline: *mut u8,
-    pitch: i32,
-    session: &Session,
-) -> Option<Nv12Image> {
-    // NV12 is always top-down; a negative pitch would mean a bottom-up RGB buffer.
-    let pitch = usize::try_from(pitch).ok().filter(|pitch| *pitch > 0)?;
-    if scanline.is_null() {
-        return None;
-    }
-    // SAFETY: the buffer is locked and live.
-    let length = unsafe { buffer.GetContiguousLength() }.ok()?;
-    // SAFETY: while locked, `scanline` points to the buffer's `length` readable bytes, and
-    // nothing writes them. The slice does not outlive this function, which runs before the
-    // unlock. `copy_from_strided` checks every row it reads lies inside the slice.
-    let bytes = unsafe { std::slice::from_raw_parts(scanline.cast_const(), length as usize) };
-    Nv12Image::copy_from_strided(session.width, session.height, pitch, session.plane_rows, bytes)
-        .map(|image| image.with_colour_range(session.colour_range))
+    copy_picture(&buffer, session.layout).map(|image| image.with_colour_range(session.colour_range))
 }

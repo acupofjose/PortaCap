@@ -4,7 +4,7 @@
 //! The keyboard shortcuts and the panel share these methods, so a device or
 //! mode switch behaves the same however it was asked for.
 
-use capture_core::ModeChoice;
+use capture_core::{ModeChange, ModeChoice, ModeOptions, apply_mode_change, mode_summary};
 use gpui::{App, Context};
 
 use super::PlayerView;
@@ -35,10 +35,9 @@ impl PlayerView {
                 })
                 .collect(),
             active_device_id: active.map(|active| active.device.unique_id.clone()),
-            modes: active
-                .map(|active| active.modes.iter().map(ToString::to_string).collect())
-                .unwrap_or_default(),
-            active_mode_index: active.map(|active| active.report.active_mode.index),
+            mode_options: active
+                .and_then(|active| ModeOptions::for_choice(&active.modes, &active.choice)),
+            is_starting: self.is_starting,
             has_saved_mode: active.is_some_and(|active| {
                 self.settings.saved_modes.contains_key(&active.device.model_id)
             }),
@@ -65,8 +64,9 @@ impl PlayerView {
         match action {
             PanelAction::SelectDevice(unique_id) => self.select_device(&unique_id, cx),
             PanelAction::RefreshDevices => self.refresh_devices(cx),
-            PanelAction::SelectMode(Some(index)) => self.select_mode(index, cx),
-            PanelAction::SelectMode(None) => self.use_automatic_mode(cx),
+            PanelAction::ChangeMode(change) => self.change_mode(change, cx),
+            PanelAction::SetAutomaticMode(true) => self.use_automatic_mode(cx),
+            PanelAction::SetAutomaticMode(false) => self.keep_current_mode(cx),
             PanelAction::SelectAudioInput(name) => self.select_audio_input(name, cx),
             PanelAction::SetScaling(mode) => self.set_scaling(mode, cx),
             PanelAction::SetAspect(aspect) => self.set_aspect(aspect, cx),
@@ -102,20 +102,46 @@ impl PlayerView {
         self.start_device(device, None, cx);
     }
 
-    /// Locks the mode at `index` of the active device's list and remembers it for this model.
+    /// Locks the mode at `index` of the active device's list, at its fastest rate.
     pub(super) fn select_mode(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(active) = self.active.as_ref() else { return };
-        if self.is_starting {
+        let Some(mode) = self.active.as_ref().and_then(|active| active.modes.get(index)) else {
             return;
-        }
-        let Some(mode) = active.modes.get(index).cloned() else { return };
+        };
         // Use the fastest rate of that mode; the user can tell from the stats.
         let Some(frame_rate) =
             mode.frame_rate_ranges.iter().copied().max_by(|a, b| a.max_fps.total_cmp(&b.max_fps))
         else {
             return;
         };
-        let choice = ModeChoice { mode, frame_rate };
+        let choice = ModeChoice { mode: mode.clone(), frame_rate };
+        self.lock_mode(choice, cx);
+    }
+
+    /// Locks the mode that differs from the one in use by `change`.
+    fn change_mode(&mut self, change: ModeChange, cx: &mut Context<Self>) {
+        let Some(active) = self.active.as_ref() else { return };
+        let Some(choice) = apply_mode_change(&active.modes, &active.choice, change) else {
+            return;
+        };
+        self.lock_mode(choice, cx);
+    }
+
+    /// Turns automatic selection off without changing the picture: locks the mode in use.
+    fn keep_current_mode(&mut self, cx: &mut Context<Self>) {
+        let Some(choice) = self.active.as_ref().map(|active| active.choice.clone()) else {
+            return;
+        };
+        self.lock_mode(choice, cx);
+    }
+
+    /// Remembers `choice` for this device model and captures in it, restarting only if it is
+    /// not the mode already in use.
+    fn lock_mode(&mut self, choice: ModeChoice, cx: &mut Context<Self>) {
+        let Some(active) = self.active.as_ref() else { return };
+        if self.is_starting {
+            return;
+        }
+        let is_in_use = active.choice == choice;
         self.settings.saved_modes.insert(
             active.device.model_id.clone(),
             SavedModeSetting {
@@ -126,8 +152,10 @@ impl PlayerView {
             },
         );
         self.settings.save();
-        self.show_status(&format!("Mode: {}", choice.mode));
-        self.restart_active(Some(choice), cx);
+        self.show_status(&format!("Mode: {}", mode_summary(&choice.mode, choice.requested_fps())));
+        if !is_in_use {
+            self.restart_active(Some(choice), cx);
+        }
     }
 
     /// Forgets the hand-picked mode so negotiation chooses again.
@@ -212,9 +240,10 @@ impl PlayerView {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use crate::platform::FAKE_DEVICE_ID;
+    use capture_core::FourCc;
     use display_geometry::{AspectOverride, ScalingMode};
     use fake_capture::Scenario;
     use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, Window, WindowHandle};
@@ -337,21 +366,158 @@ pub(super) mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    fn mode_options(player: &TestPlayer, cx: &mut TestAppContext) -> ModeOptions {
+        read(player, cx, PlayerView::panel_data).mode_options.expect("capturing")
+    }
+
+    /// The mode saved for the first fake device, from the settings file.
+    fn saved_mode(path: &Path) -> Option<SavedModeSetting> {
+        let text = std::fs::read_to_string(path).expect("settings were written");
+        let saved: Settings = serde_json::from_str(&text).expect("settings parse");
+        saved.saved_modes.get(&crate::platform::fake_devices()[0].model_id).cloned()
+    }
+
     #[gpui::test]
     fn panel_locks_and_releases_a_video_mode(cx: &mut TestAppContext) {
         let (player, path) = open_view(cx, "modes");
-        let data = read(&player, cx, PlayerView::panel_data);
-        assert!(data.modes.len() > 1, "the fake device offers several modes");
-        assert!(!data.has_saved_mode);
-
-        let other_index = (data.active_mode_index.unwrap_or(0) + 1) % data.modes.len();
-        click(&player, cx, PanelAction::SelectMode(Some(other_index)));
-        let data = read(&player, cx, PlayerView::panel_data);
-        assert!(data.has_saved_mode);
-        assert_eq!(data.active_mode_index, Some(other_index));
-
-        click(&player, cx, PanelAction::SelectMode(None));
+        let options = mode_options(&player, cx);
+        assert_eq!(options.resolutions.len(), 2, "the fake device has two sizes");
         assert!(!read(&player, cx, PlayerView::panel_data).has_saved_mode);
+
+        let smaller = options.resolutions[1];
+        click(&player, cx, PanelAction::ChangeMode(ModeChange::Resolution(smaller)));
+        assert!(read(&player, cx, PlayerView::panel_data).has_saved_mode);
+        assert_eq!(mode_options(&player, cx).resolution, smaller);
+        assert_eq!(saved_mode(&path).map(|saved| saved.height), Some(smaller.height));
+
+        click(&player, cx, PanelAction::SetAutomaticMode(true));
+        assert!(!read(&player, cx, PlayerView::panel_data).has_saved_mode);
+        assert_eq!(mode_options(&player, cx).resolution, options.resolution);
+        assert_eq!(saved_mode(&path), None);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn a_new_refresh_rate_moves_the_codec_with_it(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "rates");
+        // The fake device offers 30 fps only as MJPEG.
+        click(&player, cx, PanelAction::ChangeMode(ModeChange::FrameRate(30.0)));
+        let options = mode_options(&player, cx);
+        assert_eq!(options.pixel_formats, [FourCc::MJPEG]);
+        let saved = saved_mode(&path).expect("locked");
+        assert_eq!((saved.height, saved.pixel_format.as_str()), (1080, "dmb1"));
+        assert!((saved.fps - 30.0).abs() < 0.001);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn turning_automatic_off_keeps_the_picture_running(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "keep-mode");
+        let before = mode_options(&player, cx);
+        update(&player, cx, |view, _, cx| {
+            view.apply_panel_action(PanelAction::SetAutomaticMode(false), cx);
+            assert!(view.active.is_some() && !view.is_starting, "no restart");
+        });
+        assert!(read(&player, cx, PlayerView::panel_data).has_saved_mode);
+        assert_eq!(mode_options(&player, cx), before);
+        assert_eq!(saved_mode(&path).map(|saved| saved.height), Some(before.resolution.height));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Opens the named select by clicking it.
+    fn open_select(player: &TestPlayer, cx: &mut TestAppContext, select: &'static str) {
+        let mut visual = draw(player, cx);
+        let bounds = visual.debug_bounds(select).expect("the select is drawn");
+        visual.simulate_click(bounds.center(), gpui::Modifiers::default());
+        draw(player, cx);
+    }
+
+    /// Types `keys` into the window and lets it react.
+    fn press(player: &TestPlayer, cx: &mut TestAppContext, keys: &str) {
+        draw(player, cx).simulate_keystrokes(keys);
+        draw(player, cx);
+    }
+
+    #[gpui::test]
+    fn picking_in_a_select_locks_the_mode_and_leaves_the_shortcuts_working(
+        cx: &mut TestAppContext,
+    ) {
+        let (player, path) = open_view(cx, "select");
+        cx.update(crate::actions::register);
+        update(&player, cx, |view, _, _| view.set_settings_open(true));
+        open_select(&player, cx, "settings-mode-resolution");
+        press(&player, cx, "down enter");
+        assert_eq!(mode_options(&player, cx).resolution.height, 720);
+        assert_eq!(saved_mode(&path).map(|saved| saved.height), Some(720));
+
+        // V steps from 720p to the next listed mode; Shift+V goes back to automatic.
+        press(&player, cx, "v");
+        assert_eq!(saved_mode(&path).map(|saved| saved.pixel_format), Some("dmb1".into()));
+        press(&player, cx, "shift-v");
+        assert_eq!(saved_mode(&path), None, "back to automatic");
+
+        press(&player, cx, "escape");
+        assert!(!read(&player, cx, |view, _| view.is_settings_open));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn escape_closes_an_open_select_before_the_sheet(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "select-escape");
+        cx.update(crate::actions::register);
+        update(&player, cx, |view, _, _| view.set_settings_open(true));
+        open_select(&player, cx, "settings-mode-resolution");
+        press(&player, cx, "escape");
+        assert!(read(&player, cx, |view, _| view.is_settings_open), "only the menu closed");
+        // The arrow keys belong to the player again, not to the select that was used.
+        press(&player, cx, "up");
+        assert!(read(&player, cx, |view, _| view.audio_control.volume()) > 0.0);
+        press(&player, cx, "escape");
+        assert!(!read(&player, cx, |view, _| view.is_settings_open));
+        let _ = std::fs::remove_file(path);
+    }
+
+    /// Moves the pointer to `position` and lets any hover delay pass. A card that opens needs
+    /// the second draw to be laid out.
+    fn point_at(player: &TestPlayer, cx: &mut TestAppContext, position: gpui::Point<gpui::Pixels>) {
+        draw(player, cx).simulate_mouse_move(position, None, gpui::Modifiers::default());
+        draw(player, cx);
+    }
+
+    #[gpui::test]
+    fn the_codec_question_mark_opens_its_card_on_hover_and_click(cx: &mut TestAppContext) {
+        const CARD: &str = "settings-mode-codec-help-card";
+        let (player, path) = open_view(cx, "codec-help");
+        update(&player, cx, |view, _, _| view.set_settings_open(true));
+        let mark = draw(&player, cx)
+            .debug_bounds("settings-mode-codec-help")
+            .expect("the question mark is drawn");
+        assert!(draw(&player, cx).debug_bounds(CARD).is_none(), "closed until asked for");
+
+        point_at(&player, cx, mark.center());
+        let card = draw(&player, cx).debug_bounds(CARD).expect("open");
+        assert!(card.bottom() <= mark.top(), "above the mark, clear of the codec list");
+        draw(&player, cx).simulate_click(mark.center(), gpui::Modifiers::default());
+        assert!(draw(&player, cx).debug_bounds(CARD).is_some(), "a click keeps it open");
+
+        point_at(&player, cx, mark.center() + gpui::point(gpui::px(600.0), gpui::px(0.0)));
+        assert!(draw(&player, cx).debug_bounds(CARD).is_none(), "closed again");
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[gpui::test]
+    fn shortcuts_work_after_the_sheet_closes_over_an_open_select(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "select-closed");
+        cx.update(crate::actions::register);
+        update(&player, cx, |view, _, _| view.set_settings_open(true));
+        open_select(&player, cx, "settings-mode-codec");
+        update(&player, cx, |view, _, cx| {
+            view.set_settings_open(false);
+            cx.notify();
+        });
+        draw(&player, cx);
+        press(&player, cx, "v");
+        assert!(saved_mode(&path).is_some(), "V reached the player");
         let _ = std::fs::remove_file(path);
     }
 

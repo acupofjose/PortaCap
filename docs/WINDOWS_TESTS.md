@@ -49,6 +49,16 @@ Clear the variable before the next steps: `Remove-Item Env:PORTACAP_FAKE`.
 - [ ] With the stick plugged in, it is picked by itself (not the laptop webcam) and the
       console picture shows, with sound.
 - [ ] Settings › Video lists the stick and any webcam; switching between them works.
+- [ ] Settings › Video: open each of the three video mode selects. The menus are drawn in full
+      and scroll if long. Pick values with the mouse: the others stay or move to a valid
+      combination, the picture shows, and the status bar names the same mode. Shortcuts still
+      work afterwards, and **Choose automatically** goes back.
+- [ ] Pick each codec the list offers: no "Device chose a different mode" notice appears, the
+      picture shows, and the status bar names that codec.
+- [ ] Pick 800×600 and 1360×768 (where offered): the picture shows, straight and in colour.
+- [ ] No codec reads `????`. Point at the **?** beside Codec, then click it: the card is drawn
+      in full above the mark, its text is readable, the recommended codec matches the list, and
+      it closes when the pointer leaves.
 - [ ] Press `V` through several video modes; each one shows a picture. Note which modes show
       the "delivers only … fps" warning, and the source's own refresh rate.
 - [ ] Colours look right: dark scenes are dark, not grey, and bright ones are not clipped.

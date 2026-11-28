@@ -7,6 +7,10 @@
 //! view fills in [`PanelData`] and handles each [`PanelAction`], so what a click does is
 //! not decided here.
 
+mod codec_help;
+mod mode_selects;
+
+use capture_core::{ModeChange, ModeOptions};
 use display_geometry::{AspectOverride, ScalingMode};
 use gpui::{
     Action, AnyElement, App, ClickEvent, Context, Entity, IntoElement, Render, SharedString,
@@ -25,11 +29,11 @@ use crate::actions::{
     ShowLicenses, ToggleFullScreen,
 };
 use crate::player_view::PlayerView;
+use mode_selects::ModeSelects;
 
 /// Frame-rate ceilings offered in the panel. 120 suits high-refresh displays.
 pub const REFRESH_CHOICES_HZ: [f64; 2] = [60.0, 120.0];
-/// Width of the sheet. Wide enough for a mode label such as
-/// "1920×1080 · 60.00 fps · 420f (NV12 (raw))" on one line.
+/// Width of the sheet. Wide enough for the row of scaling modes and for long device names.
 pub const SHEET_WIDTH: f32 = 440.0;
 /// Volume change per click of the − / + buttons (0–1 scale).
 const VOLUME_STEP: f32 = 0.05;
@@ -43,8 +47,10 @@ pub enum PanelAction {
     SelectDevice(String),
     /// List the capture devices again.
     RefreshDevices,
-    /// Lock the video mode at this index, or `None` to let PortaCap choose.
-    SelectMode(Option<usize>),
+    /// Pick another resolution, refresh rate or codec, which locks the resulting mode.
+    ChangeMode(ModeChange),
+    /// Let PortaCap choose the video mode (`true`), or keep the one in use (`false`).
+    SetAutomaticMode(bool),
     /// Use this audio input, or `None` to match one to the video device.
     SelectAudioInput(Option<String>),
     /// Change how the picture is fitted into the window.
@@ -87,10 +93,10 @@ pub struct PanelData {
     pub devices: Vec<DeviceRow>,
     /// Unique id of the device that is capturing, if any.
     pub active_device_id: Option<String>,
-    /// Labels of the modes the active device offers, by mode index.
-    pub modes: Vec<String>,
-    /// Index of the mode in use.
-    pub active_mode_index: Option<usize>,
+    /// What the three mode selects offer and show. `None` while nothing is capturing.
+    pub mode_options: Option<ModeOptions>,
+    /// True while a capture is starting.
+    pub is_starting: bool,
     /// True if the user locked a mode for this device model.
     pub has_saved_mode: bool,
     /// Audio inputs the system lists. Empty for the fake device.
@@ -159,6 +165,8 @@ impl SettingsTab {
 pub struct SettingsSheet {
     player: WeakEntity<PlayerView>,
     tab: SettingsTab,
+    /// Made when the Video tab is first drawn, which is when a window is at hand.
+    mode_selects: Option<ModeSelects>,
     _player_changes: Subscription,
 }
 
@@ -168,6 +176,7 @@ impl SettingsSheet {
         Self {
             player: player.downgrade(),
             tab: SettingsTab::default(),
+            mode_selects: None,
             _player_changes: cx.observe(player, |_, _, cx| cx.notify()),
         }
     }
@@ -183,6 +192,20 @@ impl SettingsSheet {
             self.show_tab(*tab, cx);
         }
     }
+
+    fn video_tab(
+        &mut self,
+        data: &PanelData,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let selects = self.mode_selects.get_or_insert_with(|| ModeSelects::new(window, cx));
+        if let Some(options) = &data.mode_options {
+            selects.sync(options, window, cx);
+        }
+        let rows = selects.rows(cx);
+        vec![device_section(data, &self.player), mode_section(data, rows, &self.player)]
+    }
 }
 
 impl Render for SettingsSheet {
@@ -194,9 +217,10 @@ impl Render for SettingsSheet {
             .children(SettingsTab::ALL.iter().map(|tab| Tab::new().label(tab.label())))
             .selected_index(self.tab.index())
             .on_click(cx.listener(|sheet, index: &usize, _, cx| sheet.select_tab(*index, cx)));
+        let video = (self.tab == SettingsTab::Video).then(|| self.video_tab(&data, window, cx));
         let player = &self.player;
         let body = match self.tab {
-            SettingsTab::Video => video_tab(&data, player),
+            SettingsTab::Video => video.unwrap_or_default(),
             SettingsTab::Picture => picture_tab(&data, player),
             SettingsTab::Audio => audio_tab(&data, player),
             SettingsTab::Info => info_tab(&data, player, window.is_fullscreen(), cx),
@@ -232,10 +256,6 @@ fn sheet_root() -> gpui::Div {
 }
 
 // ----- tabs -------------------------------------------------------------------
-
-fn video_tab(data: &PanelData, player: &WeakEntity<PlayerView>) -> Vec<AnyElement> {
-    vec![device_section(data, player), mode_section(data, player)]
-}
 
 fn picture_tab(data: &PanelData, player: &WeakEntity<PlayerView>) -> Vec<AnyElement> {
     let scaling = segmented(
@@ -276,9 +296,9 @@ fn picture_tab(data: &PanelData, player: &WeakEntity<PlayerView>) -> Vec<AnyElem
     vec![section(
         "Picture",
         vec![
-            stacked_line("Scaling", scaling),
-            stacked_line("Aspect", aspect),
-            stacked_line("Highest frame rate", refresh),
+            stacked_line(heading("Scaling"), scaling),
+            stacked_line(heading("Aspect"), aspect),
+            stacked_line(heading("Highest frame rate"), refresh),
             setting_line("Allow compressed (MJPEG) modes", compressed),
         ],
     )]
@@ -390,28 +410,38 @@ fn device_section(data: &PanelData, player: &WeakEntity<PlayerView>) -> AnyEleme
     section("Capture device", rows)
 }
 
-fn mode_section(data: &PanelData, player: &WeakEntity<PlayerView>) -> AnyElement {
-    if data.modes.is_empty() {
-        return section("Video mode", vec![text_line("Choose a device first.")]);
+/// The automatic switch and, under it, the resolution, refresh rate and codec selects.
+fn mode_section(
+    data: &PanelData,
+    selects: Vec<AnyElement>,
+    player: &WeakEntity<PlayerView>,
+) -> AnyElement {
+    if data.mode_options.is_none() {
+        let text = if data.is_starting { "Starting capture…" } else { "Choose a device first." };
+        return section("Video mode", vec![text_line(text)]);
     }
-    let mut rows = vec![list_row(
-        ("settings-mode-auto", 0),
-        &automatic_mode_label(data),
-        !data.has_saved_mode,
-        PanelAction::SelectMode(None),
+    let is_automatic = !data.has_saved_mode;
+    let automatic = switch(
+        "settings-mode-automatic",
+        is_automatic,
+        PanelAction::SetAutomaticMode(!is_automatic),
         player,
-    )];
-    for (index, label) in data.modes.iter().enumerate() {
-        let is_chosen = data.has_saved_mode && data.active_mode_index == Some(index);
-        rows.push(list_row(
-            ("settings-mode", index),
-            label,
-            is_chosen,
-            PanelAction::SelectMode(Some(index)),
-            player,
-        ));
-    }
+    );
+    let mut rows = vec![
+        setting_line("Choose automatically", automatic),
+        text_line(mode_hint(data.has_saved_mode)),
+    ];
+    rows.extend(selects);
     section("Video mode", rows)
+}
+
+/// Says who picks the video mode, and how to change that.
+fn mode_hint(has_saved_mode: bool) -> &'static str {
+    if has_saved_mode {
+        "Your choice is kept for this device model."
+    } else {
+        "PortaCap picks the mode shown below. Changing one of these turns automatic off."
+    }
 }
 
 fn audio_input_section(data: &PanelData, player: &WeakEntity<PlayerView>) -> AnyElement {
@@ -440,16 +470,6 @@ fn audio_input_section(data: &PanelData, player: &WeakEntity<PlayerView>) -> Any
         ));
     }
     section("Audio input", rows)
-}
-
-/// Label of the "Automatic" video mode row. While capturing it names the mode automatic
-/// selection actually settled on, so the user can see what "automatic" resolved to.
-fn automatic_mode_label(data: &PanelData) -> String {
-    let chosen_label = data.active_mode_index.and_then(|index| data.modes.get(index));
-    match chosen_label {
-        Some(label) if !data.has_saved_mode => format!("Automatic: now using {label}"),
-        _ => "Automatic (best mode PortaCap can find)".to_string(),
-    }
 }
 
 /// Label of the "Automatic" audio input row. Names the input automatic matching found, if any.
@@ -483,15 +503,14 @@ fn setting_line(label: &str, control: AnyElement) -> AnyElement {
         .into_any_element()
 }
 
-/// A label above a wide control, for button rows that need the sheet's full width.
-fn stacked_line(label: &str, control: AnyElement) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(div().child(SharedString::from(label.to_string())))
-        .child(control)
-        .into_any_element()
+/// A heading above a wide control, for button rows that need the sheet's full width.
+fn stacked_line(heading: AnyElement, control: AnyElement) -> AnyElement {
+    div().flex().flex_col().gap_1().child(heading).child(control).into_any_element()
+}
+
+/// A heading that is only text.
+fn heading(text: &str) -> AnyElement {
+    div().child(SharedString::from(text.to_string())).into_any_element()
 }
 
 fn text_line(text: &str) -> AnyElement {
@@ -529,7 +548,7 @@ fn action_button(id: &'static str, label: &'static str, action: Box<dyn Action>)
     button.into_any_element()
 }
 
-/// A full-width row in a pick-one list (devices, modes, audio inputs).
+/// A full-width row in a pick-one list (devices, audio inputs).
 fn list_row(
     id: (&'static str, usize),
     label: &str,
@@ -652,13 +671,13 @@ fn apply(player: &WeakEntity<PlayerView>, action: PanelAction, cx: &mut App) {
 mod tests {
     use super::*;
 
-    fn panel_data(has_saved_mode: bool, active_mode_index: Option<usize>) -> PanelData {
+    fn panel_data() -> PanelData {
         PanelData {
             devices: Vec::new(),
             active_device_id: None,
-            modes: vec!["1280×720 · 60 fps".to_string(), "1920×1080 · 120 fps".to_string()],
-            active_mode_index,
-            has_saved_mode,
+            mode_options: None,
+            is_starting: false,
+            has_saved_mode: false,
             audio_inputs: Vec::new(),
             active_audio_input: None,
             is_audio_input_pinned: false,
@@ -676,21 +695,8 @@ mod tests {
     }
 
     #[test]
-    fn automatic_row_names_the_mode_automatic_chose() {
-        let label = automatic_mode_label(&panel_data(false, Some(1)));
-        assert_eq!(label, "Automatic: now using 1920×1080 · 120 fps");
-    }
-
-    #[test]
-    fn automatic_row_keeps_generic_text_when_a_mode_is_locked_or_unknown() {
-        let generic = "Automatic (best mode PortaCap can find)";
-        assert_eq!(automatic_mode_label(&panel_data(true, Some(1))), generic);
-        assert_eq!(automatic_mode_label(&panel_data(false, None)), generic);
-    }
-
-    #[test]
     fn automatic_audio_row_names_the_matched_input() {
-        let mut data = panel_data(false, Some(0));
+        let mut data = panel_data();
         data.active_audio_input = Some("USB2 Digital Audio".to_string());
         assert_eq!(automatic_audio_label(&data), "Automatic: now using USB2 Digital Audio");
         data.is_audio_input_pinned = true;

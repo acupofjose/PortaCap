@@ -15,7 +15,7 @@
 //!    then faster, then larger, then the format GPUI can draw most cheaply.
 
 use crate::fourcc::FourCc;
-use crate::video_mode::{FrameRateRange, VideoMode};
+use crate::video_mode::{FrameRateRange, VideoMode, is_same_frame_rate};
 
 /// Frame rate we treat as "good enough for games" when the display is faster.
 const PLAYABLE_FPS: f64 = 59.0;
@@ -158,10 +158,22 @@ pub fn looks_like_usb2_link(modes: &[VideoMode]) -> bool {
     fast_compressed && !fast_raw
 }
 
-/// The hand-picked mode, if the device still offers it with a range covering the
-/// saved frame rate. Only modes from the device's own list can be returned, so a
-/// stale or edited settings file can never ask AVFoundation for something unsupported.
+/// The hand-picked mode, if the device still offers it: first a range whose top rate is the
+/// saved one, else any range covering it. A range is locked at its top rate, so taking the
+/// first range that covers the saved rate could turn a saved 30 fps into 60. Only modes from
+/// the device's own list can be returned, so a stale or edited settings file can never ask
+/// AVFoundation for something unsupported.
 fn find_saved_mode(modes: &[VideoMode], saved: &SavedMode) -> Option<ModeChoice> {
+    find_saved_range(modes, saved, |range| is_same_frame_rate(range.max_fps, saved.fps))
+        .or_else(|| find_saved_range(modes, saved, |range| range.contains_fps(saved.fps)))
+}
+
+/// The first mode of the saved size and format with a range that `is_wanted`.
+fn find_saved_range(
+    modes: &[VideoMode],
+    saved: &SavedMode,
+    is_wanted: impl Fn(&FrameRateRange) -> bool,
+) -> Option<ModeChoice> {
     modes
         .iter()
         .filter(|mode| {
@@ -172,7 +184,7 @@ fn find_saved_mode(modes: &[VideoMode], saved: &SavedMode) -> Option<ModeChoice>
         .find_map(|mode| {
             mode.frame_rate_ranges
                 .iter()
-                .find(|range| range.contains_fps(saved.fps))
+                .find(|range| is_wanted(range))
                 .map(|range| ModeChoice { mode: mode.clone(), frame_rate: *range })
         })
 }
@@ -302,6 +314,29 @@ mod tests {
         };
         let choice = choose_mode(&ms2130_modes(), &preferences).expect("a mode");
         assert_eq!(choice.mode.index, 1);
+    }
+
+    #[test]
+    fn a_saved_rate_beats_a_faster_range_that_covers_it() {
+        use crate::video_mode::test_support::fixed_rate;
+        let mut wide = mode(0, 1920, 1080, FourCc::YUY2, 60.0);
+        wide.frame_rate_ranges[0].min_fps = 1.0;
+        wide.frame_rate_ranges.push(fixed_rate(30.0));
+        let saved = |fps| NegotiationPreferences {
+            saved_mode: Some(SavedMode {
+                width: 1920,
+                height: 1080,
+                pixel_format: "yuvs".into(),
+                fps,
+            }),
+            ..NegotiationPreferences::default()
+        };
+        let modes = [wide];
+        let at_30 = choose_mode(&modes, &saved(30.0)).expect("a mode");
+        assert!((at_30.requested_fps() - 30.0).abs() < 0.01);
+        // No range stops at 45, so the range covering it is still used.
+        let at_45 = choose_mode(&modes, &saved(45.0)).expect("a mode");
+        assert!((at_45.requested_fps() - 60.0).abs() < 0.01);
     }
 
     #[test]

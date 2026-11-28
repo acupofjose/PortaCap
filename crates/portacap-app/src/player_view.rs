@@ -136,6 +136,8 @@ pub struct PlayerView {
     _save_on_close: Subscription,
     /// Hides the pointer afresh after the window was left and come back to.
     _activation_watch: Subscription,
+    /// Takes the keyboard back when what had it is no longer drawn.
+    _focus_lost_watch: Subscription,
     _hotplug: Option<HotplugWatcher>,
     /// Keeps the display awake while the app is open (a player with a controller never
     /// touches the Mac), and keeps App Nap from slowing the app's timers and drawing while its
@@ -189,6 +191,11 @@ impl PlayerView {
         let save_on_close = cx.on_release(|view, _| view.settings.save());
         let activation_watch =
             cx.observe_window_activation(window, Self::window_activation_changed);
+        // A mode select's open menu holds the keyboard. Closing the sheet or losing the
+        // device takes the menu off screen, and no shortcut would arrive any more.
+        let focus_lost_watch = cx.on_focus_lost(window, |view, window, cx| {
+            view.focus_player(window, cx);
+        });
 
         let mut view = Self {
             show_stats: settings.show_stats,
@@ -214,6 +221,7 @@ impl PlayerView {
             _window_size_watch: window_size_watch,
             _save_on_close: save_on_close,
             _activation_watch: activation_watch,
+            _focus_lost_watch: focus_lost_watch,
             settings_sheet: None,
             menu_bar: actions::HAS_WINDOW_MENU_BAR.then(|| AppMenuBar::new(cx)),
             audio_input_names: Vec::new(),

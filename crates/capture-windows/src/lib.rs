@@ -29,6 +29,8 @@ mod display_awake;
 #[cfg(not(target_os = "windows"))]
 mod elsewhere;
 #[cfg(target_os = "windows")]
+mod frame_copy;
+#[cfg(target_os = "windows")]
 mod hid_channel;
 #[cfg(target_os = "windows")]
 mod hotplug;

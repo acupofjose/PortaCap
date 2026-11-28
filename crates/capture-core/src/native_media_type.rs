@@ -6,10 +6,7 @@
 //! finds the native type again for the mode and rate negotiation picked. It is plain data so
 //! it is tested here; `capture-windows` only reads the attributes from Media Foundation.
 
-use crate::{FourCc, FrameDuration, FrameRateRange, ModeChoice, VideoMode};
-
-/// Two frame rates closer than this are the same rate (devices round 59.94 differently).
-const SAME_RATE_TOLERANCE_FPS: f64 = 0.05;
+use crate::{FourCc, FrameDuration, FrameRateRange, ModeChoice, VideoMode, is_same_frame_rate};
 
 /// One native media type of a device, as Media Foundation reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +75,9 @@ impl NativeMediaType {
 
 /// Groups native types into modes, in the order the device lists them. A mode's `index` is
 /// its position in the returned list; its rates are sorted fastest first, without repeats.
-/// Types with no usable frame rate or size are left out.
+/// Types with no usable frame rate or size are left out. So are formats Windows names by number
+/// instead of a four-character code (RGB24 and its relatives), unless the device has nothing
+/// else.
 pub fn video_modes_from_native_types(types: &[NativeMediaType]) -> Vec<VideoMode> {
     let mut modes: Vec<VideoMode> = Vec::new();
     for native in types.iter().filter(|native| native.width > 0 && native.height > 0) {
@@ -98,7 +97,7 @@ pub fn video_modes_from_native_types(types: &[NativeMediaType]) -> Vec<VideoMode
         let is_new_rate = !mode
             .frame_rate_ranges
             .iter()
-            .any(|known| (known.max_fps - range.max_fps).abs() < SAME_RATE_TOLERANCE_FPS);
+            .any(|known| is_same_frame_rate(known.max_fps, range.max_fps));
         if is_new_rate {
             mode.frame_rate_ranges.push(range);
         }
@@ -106,7 +105,21 @@ pub fn video_modes_from_native_types(types: &[NativeMediaType]) -> Vec<VideoMode
     for mode in &mut modes {
         mode.frame_rate_ranges.sort_by(|a, b| b.max_fps.total_cmp(&a.max_fps));
     }
+    leave_out_numbered_formats(&mut modes);
     modes
+}
+
+/// Removes the modes in formats without a four-character code and renumbers the rest. Asked for
+/// RGB24, Media Foundation streamed NV12 from the MS2130 instead (2026-11-27), so such a mode
+/// is no real choice. A device offering only such formats keeps them, or it could not be used.
+fn leave_out_numbered_formats(modes: &mut Vec<VideoMode>) {
+    if !modes.iter().any(|mode| mode.pixel_format.is_four_character_code()) {
+        return;
+    }
+    modes.retain(|mode| mode.pixel_format.is_four_character_code());
+    for (index, mode) in modes.iter_mut().enumerate() {
+        mode.index = index;
+    }
 }
 
 /// The native type that gives `choice`: same size and format, and the requested rate.
@@ -115,9 +128,7 @@ pub fn native_type_for_choice(types: &[NativeMediaType], choice: &ModeChoice) ->
     types
         .iter()
         .filter(|native| native.has_same_picture(&choice.mode))
-        .find(|native| {
-            native.fps().is_some_and(|fps| (fps - wanted_fps).abs() < SAME_RATE_TOLERANCE_FPS)
-        })
+        .find(|native| native.fps().is_some_and(|fps| is_same_frame_rate(fps, wanted_fps)))
         .map(|native| native.index)
 }
 
@@ -137,6 +148,12 @@ impl FourCc {
             _ if data1 == MEDIA_FOUNDATION_RGB32 => Self::BGRA,
             _ => code,
         }
+    }
+
+    /// False for a code that is not four readable characters, such as the Direct3D format
+    /// numbers Windows puts in some subtypes (`MFVideoFormat_RGB24` is 20).
+    fn is_four_character_code(self) -> bool {
+        self.0.to_be_bytes().iter().all(|byte| byte.is_ascii_graphic() || *byte == b' ')
     }
 }
 
@@ -193,6 +210,28 @@ mod tests {
         assert_eq!(rates.len(), 3, "60, 59.94 and 30; the second 60 is a repeat");
         assert!((rates[0] - 60.0).abs() < 0.001 && (rates[2] - 30.0).abs() < 0.001);
         assert_eq!((modes[1].index, modes[1].pixel_format), (1, FourCc::YUY2));
+    }
+
+    #[test]
+    fn numbered_formats_are_left_out_without_gaps_in_the_numbering() {
+        let rgb24 = FourCc::from_media_foundation_subtype(20);
+        let types = [
+            native(0, rgb24, (1920, 1080), (60, 1)),
+            native(1, FourCc::MJPEG, (1920, 1080), (60, 1)),
+            native(2, rgb24, (640, 480), (60, 1)),
+            native(3, FourCc::BGRA, (1280, 720), (60, 1)),
+        ];
+        let modes = video_modes_from_native_types(&types);
+        let listed: Vec<(usize, FourCc)> =
+            modes.iter().map(|mode| (mode.index, mode.pixel_format)).collect();
+        assert_eq!(listed, [(0, FourCc::MJPEG), (1, FourCc::BGRA)]);
+    }
+
+    #[test]
+    fn a_device_with_only_numbered_formats_keeps_them() {
+        let rgb24 = FourCc::from_media_foundation_subtype(20);
+        let types = [native(0, rgb24, (640, 480), (30, 1))];
+        assert_eq!(video_modes_from_native_types(&types).len(), 1);
     }
 
     #[test]
