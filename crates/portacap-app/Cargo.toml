@@ -29,20 +29,31 @@ anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
-# The app runs on macOS and Windows; see D-018.
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+# The app runs on macOS and Windows (D-018), and on iPadOS (D-020).
+[target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))'.dependencies]
 audio-passthrough.workspace = true
 gpui.workspace = true
 gpui-kit.workspace = true
 futures.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 capture-macos.workspace = true
 objc2-core-video.workspace = true
 objc2-core-foundation.workspace = true
 
 [target.'cfg(target_os = "windows")'.dependencies]
 capture-windows.workspace = true
+
+# GPUI's UIKit platform. gpui-kit leaves `application()` out on iOS, so `main` builds the
+# application from this platform itself.
+[target.'cfg(target_os = "ios")'.dependencies]
+gpui-ios.workspace = true
+
+[features]
+# Compile GPUI's Metal shaders when the app starts instead of at build time. Only for iOS
+# builds on a Mac without Xcode's Metal Toolchain (`xcodebuild -downloadComponent
+# MetalToolchain`); release builds precompile them.
+runtime-shaders = ["gpui-ios/runtime_shaders"]
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

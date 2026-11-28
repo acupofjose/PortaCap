@@ -114,10 +114,14 @@ impl VideoView {
     }
 }
 
-/// Whether frames of `format` can be drawn here: only `420f` by the macOS video surface,
-/// either NV12 range by the Windows one.
+/// Whether frames of `format` can be drawn here: only `420f` by the Metal video surface
+/// (macOS and iPadOS), either NV12 range by the Windows one.
 fn can_draw(format: FourCc) -> bool {
-    if cfg!(target_os = "macos") { format == FourCc::NV12_FULL_RANGE } else { format.is_nv12() }
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
+        format == FourCc::NV12_FULL_RANGE
+    } else {
+        format.is_nv12()
+    }
 }
 
 impl Render for VideoView {

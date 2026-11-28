@@ -17,8 +17,8 @@ use fake_capture::Scenario;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
-    AnyElement, ClickEvent, Context, Entity, FocusHandle, IntoElement, MouseButton, MouseMoveEvent,
-    MouseUpEvent, Render, Subscription, Window, div, prelude::*,
+    AnyElement, App, ClickEvent, Context, Entity, FocusHandle, IntoElement, MouseButton,
+    MouseMoveEvent, MouseUpEvent, Render, Subscription, Window, div, prelude::*,
 };
 
 use gpui_kit::component::{
@@ -536,7 +536,7 @@ impl PlayerView {
             for line in self.stats_lines() {
                 tracing::info!(target: "smoke", "{line}");
             }
-            cx.quit();
+            quit_after_smoke_test(cx);
             return;
         }
         let presence = self.signal_report().presence;
@@ -545,6 +545,20 @@ impl PlayerView {
         self.log_telemetry();
         cx.notify();
     }
+}
+
+/// Ends a `PORTACAP_SMOKE` run.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn quit_after_smoke_test(cx: &mut App) {
+    cx.quit();
+}
+
+/// Ends a `PORTACAP_SMOKE` run. UIKit apps cannot quit themselves (GPUI only logs a warning),
+/// so the process exits. Only reached with the environment variable set, which an App Store
+/// install never has.
+#[cfg(target_os = "ios")]
+fn quit_after_smoke_test(_cx: &mut App) {
+    std::process::exit(0);
 }
 
 // ----- actions ------------------------------------------------------------

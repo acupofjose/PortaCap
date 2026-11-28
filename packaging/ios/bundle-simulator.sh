@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Builds PortaCap.app for the iOS simulator on this Mac and signs it ad hoc.
+#
+# Usage:
+#   packaging/ios/bundle-simulator.sh <output-dir> [extra cargo arguments...]
+#
+# For example `packaging/ios/bundle-simulator.sh target/ios --release`. On a Mac without
+# Xcode's Metal Toolchain add `--features runtime-shaders` (or run
+# `xcodebuild -downloadComponent MetalToolchain` once).
+#
+# The simulator has no external cameras, so start the app with the fake device:
+#   xcrun simctl install booted <output-dir>/PortaCap.app
+#   SIMCTL_CHILD_PORTACAP_FAKE=normal xcrun simctl launch --console booted com.acupofjose.portacap
+#
+# Environment:
+#   PORTACAP_VERSION  version string for Info.plist (default: from Cargo.toml)
+#   PORTACAP_BUILD    build number (default: git commit count)
+
+set -euo pipefail
+
+output_dir="${1:?usage: bundle-simulator.sh <output-dir> [extra cargo arguments...]}"
+shift
+
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+repo_root="$(cd "$script_dir/../.." && pwd)"
+target="aarch64-apple-ios-sim"
+
+version="${PORTACAP_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo_root/Cargo.toml" | head -n 1)}"
+build_number="${PORTACAP_BUILD:-$(git -C "$repo_root" rev-list --count HEAD 2>/dev/null || echo 1)}"
+
+# Matches MinimumOSVersion in Info.plist.
+export IPHONEOS_DEPLOYMENT_TARGET=17.0
+cargo build --manifest-path "$repo_root/Cargo.toml" -p portacap-app --target "$target" "$@"
+
+profile="debug"
+for argument in "$@"; do
+    if [ "$argument" = "--release" ]; then profile="release"; fi
+done
+target_dir="${CARGO_TARGET_DIR:-$repo_root/target}"
+binary_path="$target_dir/$target/$profile/portacap"
+
+app_dir="$output_dir/PortaCap.app"
+rm -rf "$app_dir"
+mkdir -p "$app_dir"
+cp "$binary_path" "$app_dir/portacap"
+sed -e "s/__VERSION__/$version/" -e "s/__BUILD__/$build_number/" \
+    "$script_dir/Info.plist" > "$app_dir/Info.plist"
+plutil -lint "$app_dir/Info.plist"
+
+codesign --force --sign - --timestamp=none "$app_dir"
+printf 'Built simulator app: %s\n' "$app_dir"

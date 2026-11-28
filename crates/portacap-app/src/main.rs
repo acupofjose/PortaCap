@@ -1,4 +1,4 @@
-//! PortaCap: shows a game console on your computer through a USB HDMI capture device.
+//! PortaCap: shows a game console on your computer or iPad through a USB HDMI capture device.
 //!
 //! This file only starts things: logging, settings, key bindings and the
 //! window. The real work lives in `player_view.rs`.
@@ -7,36 +7,35 @@
 // `main` attaches to the starting terminal's console instead, so logs still show there.
 #![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod actions;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod build_info;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod capture_control;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod frame_bridge;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod help_menu;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod help_text;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod overlays;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod platform;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod player_view;
 mod settings;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod settings_sheet;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod update_check;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod video_view;
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 fn main() {
-    use gpui::{App, AppContext, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
-    use gpui_kit::component::TitleBar;
+    use gpui::{App, AppContext};
 
     // Before anything is written, or the first log lines would be lost.
     #[cfg(target_os = "windows")]
@@ -48,33 +47,14 @@ fn main() {
         .ok()
         .map(|value| fake_capture::Scenario::from_setting(&value));
 
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx: &mut App| {
+    application().with_assets(gpui_kit::assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
         // Dark chrome around a video picture; the panel floats over the game.
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         actions::register(cx);
         help_menu::register(cx);
         actions::register_menus(cx);
-        let window_size = settings.window_size.unwrap_or(DEFAULT_WINDOW_SIZE);
-        let bounds =
-            Bounds::centered(None, size(px(window_size.width), px(window_size.height)), cx);
-        // gpui-kit's title bar draws the title area itself; the system keeps the hidden window
-        // title for its window lists (the Window menu and Mission Control, or the taskbar).
-        let (min_width, min_height) = settings::MIN_WINDOW_SIZE;
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(min_width), px(min_height))),
-            // GPUI draws an inactive window at about 30 fps by default. People watch the game
-            // while another app has focus (a chat, a guide), so keep full rate. In Low Power
-            // Mode allow 60 fps, which is what consoles send, instead of GPUI's 30.
-            inactive_frame_interval: None,
-            low_power_frame_interval: Some(std::time::Duration::from_micros(16_667)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("PortaCap".into()),
-                ..TitleBar::title_bar_options()
-            }),
-            ..TitleBar::window_options()
-        };
+        let options = window_options(&settings, cx);
         let opened = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| player_view::PlayerView::new(settings, fake_scenario, window, cx))
         });
@@ -87,17 +67,71 @@ fn main() {
     });
 }
 
+/// The GPUI application on the desktop platform gpui-kit picks.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn application() -> gpui::Application {
+    gpui_kit::application()
+}
+
+/// The GPUI application on UIKit. gpui-kit leaves the platform to mobile apps.
+#[cfg(target_os = "ios")]
+fn application() -> gpui::Application {
+    gpui::Application::with_platform(gpui_ios::current_platform(false))
+}
+
+/// A window of the size it had last time, with gpui-kit's title bar.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn window_options(settings: &settings::Settings, cx: &mut gpui::App) -> gpui::WindowOptions {
+    use gpui::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+    use gpui_kit::component::TitleBar;
+
+    let window_size = settings.window_size.unwrap_or(DEFAULT_WINDOW_SIZE);
+    let bounds = Bounds::centered(None, size(px(window_size.width), px(window_size.height)), cx);
+    // gpui-kit's title bar draws the title area itself; the system keeps the hidden window
+    // title for its window lists (the Window menu and Mission Control, or the taskbar).
+    let (min_width, min_height) = settings::MIN_WINDOW_SIZE;
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(size(px(min_width), px(min_height))),
+        titlebar: Some(TitlebarOptions {
+            title: Some("PortaCap".into()),
+            ..TitleBar::title_bar_options()
+        }),
+        ..frame_rate_options(TitleBar::window_options())
+    }
+}
+
+/// The iPad app fills its scene, so only the frame rates are set.
+#[cfg(target_os = "ios")]
+fn window_options(_settings: &settings::Settings, _cx: &mut gpui::App) -> gpui::WindowOptions {
+    frame_rate_options(gpui::WindowOptions::default())
+}
+
+/// Frame rates while the window is not in use and in Low Power Mode.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
+fn frame_rate_options(options: gpui::WindowOptions) -> gpui::WindowOptions {
+    gpui::WindowOptions {
+        // GPUI draws an inactive window at about 30 fps by default. People watch the game
+        // while another app has focus (a chat, a guide), so keep full rate. In Low Power
+        // Mode allow 60 fps, which is what consoles send, instead of GPUI's 30.
+        inactive_frame_interval: None,
+        low_power_frame_interval: Some(std::time::Duration::from_micros(16_667)),
+        ..options
+    }
+}
+
 /// Window size on the very first launch; later launches reuse the last size.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 const DEFAULT_WINDOW_SIZE: settings::WindowSize =
     settings::WindowSize { width: 1280.0, height: 720.0 };
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "ios")))]
 fn main() {
-    // The pure crates build and test everywhere; the app itself runs on macOS and Windows.
+    // The pure crates build and test everywhere; the app itself runs on macOS, Windows and
+    // iPadOS.
     init_logging();
     let _ = settings::Settings::default();
-    eprintln!("PortaCap runs on macOS and Windows only.");
+    eprintln!("PortaCap runs on macOS, Windows and iPadOS only.");
     std::process::exit(1);
 }
 

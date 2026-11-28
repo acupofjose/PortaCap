@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-28, HDMI input reading written for macOS.
+Last updated: 2026-11-28, iPad app runs in the simulator with the fake device (I0).
 
 ## How this code was written
 
@@ -190,8 +190,26 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
 - 2026-11-28, **repeating camera question fixed** (macOS): a bare binary started from another
   app's shell asked for camera permission 594 times in 25 seconds. The app now asks at most
   once per launch and otherwise shows help (`capture_core::PermissionStep`, tested). A real
-  run on the fix branch logged two permission lines. **Not checked:** the new help message by
-  eye.
+  run on the fix branch logged two permission lines. The user saw the new help message in the
+  app.
+- 2026-11-28, **iPad milestone I0** (D-020, `docs/IPAD.md`): the app builds for
+  `aarch64-apple-ios-sim` and runs in the iOS 26.5 simulator (iPad Pro 11-inch M5) with
+  `SIMCTL_CHILD_PORTACAP_FAKE=normal`. Built with `packaging/ios/bundle-simulator.sh target/ios
+  --release --features runtime-shaders` (this Mac lacks the Metal Toolchain). Seen: the test card
+  drawn through `surface()`, `Exact` 1080p60 NV12, 60 fps arriving; a tap on Settings opens the
+  sheet; picking the second test pattern restarted capture, was saved in the app container's
+  `Library/Application Support/PortaCap/settings.json` and came back after a relaunch; the clock
+  and battery are hidden. In the simulator, arrival→draw p95 was about 16 ms with about 6 lost
+  pictures per second (Mac: about 6 ms, none); the simulator draws on the Mac's graphics card,
+  so this says nothing about an iPad. fmt, clippy (`-D warnings`) for macOS, the iOS simulator
+  and Windows, all Mac tests and a Mac fake-device smoke run pass.
+  **Open:** audio fails on iOS ("The requested stream configuration is not supported", I2);
+  the status bar at the bottom runs under the home-indicator area and the sheet ignores the
+  safe area (I3); Check for Updates and the window-size setting are still there on iPad.
+  Later the same day, with the Metal Toolchain installed: a build without `runtime-shaders`
+  (precompiled shaders) drew the test card, 60.1 fps arriving, and a `PORTACAP_SMOKE=6` run
+  ended by itself. **Not checked:** a real iPad, a capture card, the keyboard shortcuts,
+  portrait.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.

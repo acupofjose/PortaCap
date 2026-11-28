@@ -4,8 +4,8 @@
 
 - Spec: `docs/SPEC.md`. Decisions and their reasons: `docs/DECISIONS.md`. What works and
   what is unverified: `docs/STATUS.md`. Read STATUS before starting work.
-- Rust stable (1.92+), edition 2024. macOS 15+ on Apple Silicon, and Windows x64 (D-018;
-  `docs/STATUS.md` says what has been tried there). UI = GPUI (`gpui-pre`) plus
+- Rust stable (1.92+), edition 2024. macOS 15+ on Apple Silicon, Windows x64 (D-018;
+  `docs/STATUS.md` says what has been tried there), and iPadOS 17+ (D-020, `docs/IPAD.md`). UI = GPUI (`gpui-pre`) plus
   the gpui-kit component library, versions pinned together in the root `Cargo.toml` (D-014).
   Do not bump them without a dedicated PR and a re-run of the M0 checks in `docs/STATUS.md`.
   Three GPUI crates are vendored with small patches (`vendor/README.md`): `gpui-pre-apple`
@@ -29,10 +29,10 @@
 | `audio-core` | MS2109 fix, drift control, resampler, gain, device matching | internal only |
 | `fake-capture` | test pattern, frame timing, test tone | none |
 | `signal-probe` | vendor HDMI input timing: allow-list, read command, decoding (D-007) | internal only |
-| `capture-macos` | AVFoundation via objc2, and the HID transport for `signal-probe`; all macOS capture `unsafe` lives here | objc2 family, internal |
+| `capture-macos` | AVFoundation via objc2 on macOS and iPadOS, and the HID transport for `signal-probe` (macOS only); all Apple capture `unsafe` lives here | objc2 family, internal |
 | `capture-windows` | Media Foundation via the `windows` crate, same names as `capture-macos`, and the HID transport for `signal-probe`; all its `unsafe` is in Windows-only modules | `windows`, internal |
 | `audio-passthrough` | cpal streams on their own thread | cpal, rtrb |
-| `portacap-app` | GPUI window, views, settings, shortcuts | gpui, gpui-kit |
+| `portacap-app` | GPUI window, views, settings, shortcuts | gpui, gpui-kit, gpui-ios (iPad) |
 
 The first five build and test on any OS with no network. Keep them that way: logic that can be
 pure goes there, with tests.
@@ -75,5 +75,9 @@ pure goes there, with tests.
   `PATH=/opt/homebrew/opt/llvm/bin:$PATH cargo clippy --target x86_64-pc-windows-msvc
   --workspace --all-targets -- -D warnings` (needs `rustup target add x86_64-pc-windows-msvc`
   and Homebrew `llvm` for `llvm-rc`).
+- iPad: `cargo clippy --target aarch64-apple-ios-sim -p capture-macos -p audio-passthrough
+  -p portacap-app -- -D warnings`; run it with `packaging/ios/bundle-simulator.sh` (the
+  simulator has no external cameras, so use the fake device). Without Xcode's Metal Toolchain
+  add `--features portacap-app/runtime-shaders` (not for releases).
 - CI: `.gitea/workflows/build.yml` (Linux job for portable crates, `macos-arm64` and
   `windows-x64` self-hosted runners for the app and its downloads).

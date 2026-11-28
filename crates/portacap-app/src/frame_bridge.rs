@@ -1,27 +1,27 @@
 //! Hands a captured frame to GPUI's video surface without copying its pixels.
 //!
-//! On macOS GPUI's `surface()` takes `CFRetained<objc2_core_video::CVPixelBuffer>`. Our
+//! On macOS and iPadOS GPUI's `surface()` takes `CFRetained<objc2_core_video::CVPixelBuffer>`. Our
 //! capture crate uses its own small handle. Both are just a retained `CVPixelBufferRef`, so
 //! the bridge retains the same pointer once more.
 //!
 //! On Windows the frame is an NV12 picture in memory. PortaCap's patch to GPUI adds a surface
 //! for it (D-018), which shares the picture's buffer.
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use std::ptr::NonNull;
 
 #[cfg(target_os = "windows")]
 use capture_core::{ColourRange, Nv12Image};
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use capture_macos::PixelBuffer;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2_core_foundation::CFRetained;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use objc2_core_video::CVPixelBuffer;
 
 /// Wraps `buffer` for `gpui::surface`. The result holds its own reference,
 /// so GPUI can keep drawing it after our handle is gone.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub fn to_gpui_surface(buffer: &PixelBuffer) -> Option<CFRetained<CVPixelBuffer>> {
     let raw = NonNull::new(buffer.as_raw().cast::<CVPixelBuffer>())?;
     // SAFETY: `raw` is a live CVPixelBuffer kept alive by `buffer` for the

@@ -404,3 +404,26 @@ Step four, the rest (2026-11-27):
   kind of codec the device offers (`capture_core::codec_help`) and recommends the first in
   preference order at the picked size and rate. Automatic mode can still take MJPEG, for
   instance to match the HDMI input's size (D-009).
+
+## D-020 — The iPad app, from the same workspace
+
+- **Want** (owner's request, 2026-11-28): an iPad app on the App Store with as much of the Mac
+  app as iPadOS allows. Plan and parity table: `docs/IPAD.md`.
+- **We chose:** the same GPUI and gpui-kit, on `gpui-pre-ios` (GPUI's UIKit platform, same
+  snapshot as `gpui-pre`). It draws with the shared Metal renderer, so the vendored
+  `gpui-pre-apple`, its `surface()` for `CVPixelBuffer` and the D-012 shader patch apply as they
+  are. gpui-kit leaves `application()` out on iOS; `main` builds the application from the
+  platform itself.
+- **One Apple backend:** `capture-macos` builds for macOS and iOS. Its AVFoundation code is
+  shared; IOKit (USB link speed, the HID transport) and AppKit (pointer hiding) are macOS only,
+  and the display is kept awake with UIKit's idle timer on iPadOS (`idle_timer.rs`). The app's
+  `platform.rs` answers "unknown" for the HDMI input and the USB speed, and does nothing for
+  pointer hiding. The crate keeps its name for now.
+- **iPad only, iPadOS 17+:** external cameras need iPadOS 17; iPhones do not offer them to apps.
+- **Lost on iPad:** HDMI input reading (no HID access for apps), USB link speed (no IOKit
+  registry), Check for Updates (App Store rules, not yet removed from the menus).
+- **Shortcuts** use the Mac's keys (⌘) with a hardware keyboard; there is no window menu bar.
+- **Smoke runs** exit the process on iOS, because UIKit apps cannot quit and GPUI only warns.
+- **Packaging:** `packaging/ios/bundle-simulator.sh` builds an ad-hoc-signed bundle for the
+  simulator. The `runtime-shaders` feature compiles GPUI's shaders at launch, for Macs without
+  Xcode's Metal Toolchain; release builds must not use it.
