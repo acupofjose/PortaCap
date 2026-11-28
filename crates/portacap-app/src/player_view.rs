@@ -164,7 +164,10 @@ impl PlayerView {
                 ScalingMode::from_label(&settings.scaling_mode).unwrap_or_default(),
                 AspectOverride::from_label(&settings.aspect_override).unwrap_or_default(),
             );
-            video.set_frame_generation(settings.frame_generation);
+            video.set_frame_generation(
+                settings.frame_generation,
+                settings.nvidia_runtime_folder.as_deref(),
+            );
             video
         });
         let focus_handle = cx.focus_handle();
@@ -502,6 +505,16 @@ impl PlayerView {
 
     // ----- small helpers ------------------------------------------------
 
+    /// Says once that NVIDIA frame generation has stopped. The settings sheet keeps the
+    /// reason on screen.
+    fn report_frame_generation_failure(&mut self, cx: &mut Context<Self>) {
+        let failure =
+            self.video_view.update(cx, |video, _| video.take_new_frame_generation_failure());
+        if let Some(failure) = failure {
+            self.show_status(&help_text::frame_generation_failure(&failure));
+        }
+    }
+
     fn show_status(&mut self, text: &str) {
         tracing::info!(event = "status", text, "hwtest");
         self.status = Some((text.to_string(), Instant::now()));
@@ -534,6 +547,7 @@ impl PlayerView {
         if self.status.as_ref().is_some_and(|(_, shown)| shown.elapsed() > STATUS_DURATION) {
             self.status = None;
         }
+        self.report_frame_generation_failure(cx);
         if self.smoke_test_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             for line in self.stats_lines(cx) {
                 tracing::info!(target: "smoke", "{line}");
@@ -766,10 +780,13 @@ impl PlayerView {
             self.skipped_frames(),
             self.lost_pictures(),
         ));
-        let frame_generation = self.video_view.read(cx).frame_generation_report();
-        lines.extend(
-            frame_generation.map(|(state, counts)| help_text::frame_generation_line(state, counts)),
-        );
+        let video = self.video_view.read(cx);
+        lines.extend(video.frame_generation_report().map(|(state, counts)| {
+            match video.frame_generation_failure() {
+                Some(_) => help_text::FRAME_GENERATION_STOPPED_LINE.to_string(),
+                None => help_text::frame_generation_line(state, counts),
+            }
+        }));
         let audio = self.audio_control.stats();
         lines.push(format!(
             "audio {} · buffer {:.1} ms · underruns {} · volume {:.0} %{} · offset {:+} ms",

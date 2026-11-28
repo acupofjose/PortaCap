@@ -58,11 +58,24 @@ again; switching it off keeps the mode in use.
 
 ## In-between pictures (experimental, Windows)
 
-Settings › Picture has an **In-between pictures** switch, off by default. It is a test: between
-two pictures from the console it shows a blend of both, which looks like a short cross-fade, and
-it delays the picture by half the time between them. It needs a screen that refreshes about twice
-as often as the game draws (120 Hz or more for a 60 fps game). The stats overlay (Tab) says
-whether it is acting and, if not, why.
+Settings › Picture has an **In-between pictures** switch, off by default. It shows an extra
+picture between two pictures from the console, and delays the game by about half the time between
+them. It needs a screen that refreshes about twice as often as the game draws (120 Hz or more for
+a 60 fps game). The stats overlay (Tab) says whether it is acting and, if not, why.
+
+On its own the extra picture is a blend of its two neighbours, which looks like a short
+cross-fade. With an NVIDIA RTX 40 or 50 series card, NVIDIA's frame generation can make it
+instead:
+
+1. Install NVIDIA's Video Effects runtime, under NVIDIA's own licence. PortaCap has been tried
+   with the one inside NVIDIA's `nvidia-vfx` Python package (version 0.2.0.0), whose libraries
+   are in its `nvvfx\libs` folder.
+2. In Settings › Picture, press **Choose NVIDIA folder…** and pick the folder that holds
+   `NVVideoEffects.dll`.
+
+PortaCap loads the libraries from that folder, so choose only one you installed yourself. If
+NVIDIA frame generation fails, PortaCap shows the plain video and says why; switch **In-between
+pictures** off and on to try again. **Use the blend** forgets the folder.
 
 ## Travel tips
 

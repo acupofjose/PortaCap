@@ -10,7 +10,12 @@ pub use capture_macos::*;
 #[cfg(target_os = "windows")]
 pub use capture_windows::*;
 
-use capture_core::{CaptureDevice, UsbSpeed, VendorTiming};
+use std::io;
+use std::path::Path;
+
+use capture_core::{CaptureDevice, MakerThread, UsbSpeed, VendorTiming};
+#[cfg(target_os = "windows")]
+use capture_core::{InBetweenMaker, MakerError};
 
 /// The HDMI input timing of `device`, read through its chip's factory HID interface, if the
 /// model is on `signal-probe`'s tested list and the reading makes sense. Blocks for the HID
@@ -72,6 +77,72 @@ pub fn is_new_picture(
     _newer: &capture_macos::PixelBuffer,
 ) -> bool {
     true
+}
+
+/// Starts NVIDIA frame generation on its own thread, with the libraries in `folder`. What is
+/// wrong with the folder, the card or the runtime is reported by the thread's replies.
+///
+/// # Errors
+/// Returns an error if the thread cannot be started.
+#[cfg(target_os = "windows")]
+pub fn start_nvidia_maker(folder: &Path) -> io::Result<MakerThread<CapturedFrame>> {
+    let folder = folder.to_path_buf();
+    MakerThread::start(move || NvidiaMaker::load(&folder))
+}
+
+/// NVIDIA frame generation is not offered on macOS.
+///
+/// # Errors
+/// Always returns an error.
+#[cfg(target_os = "macos")]
+pub fn start_nvidia_maker(_folder: &Path) -> io::Result<MakerThread<CapturedFrame>> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
+/// Why `folder` cannot be the NVIDIA runtime folder, if files are missing from it.
+#[cfg(target_os = "windows")]
+pub fn nvidia_folder_problem(folder: &Path) -> Option<String> {
+    let missing = nvidia_frame_generation::missing_libraries(folder);
+    (!missing.is_empty()).then(|| format!("That folder has no {}", missing.join(", ")))
+}
+
+/// NVIDIA frame generation is not offered on macOS, so nothing asks.
+#[cfg(target_os = "macos")]
+pub fn nvidia_folder_problem(_folder: &Path) -> Option<String> {
+    None
+}
+
+/// NVIDIA's frame generator working on captured frames.
+#[cfg(target_os = "windows")]
+struct NvidiaMaker(nvidia_frame_generation::FrameGenerator);
+
+#[cfg(target_os = "windows")]
+impl NvidiaMaker {
+    fn load(folder: &Path) -> Result<Self, MakerError> {
+        nvidia_frame_generation::FrameGenerator::load(folder)
+            .map(Self)
+            .map_err(|error| MakerError(error.to_string()))
+    }
+}
+
+#[cfg(target_os = "windows")]
+impl InBetweenMaker<CapturedFrame> for NvidiaMaker {
+    fn make(
+        &mut self,
+        earlier: &CapturedFrame,
+        newer: &CapturedFrame,
+    ) -> Result<CapturedFrame, MakerError> {
+        let (before, after) = (&earlier.buffer, &newer.buffer);
+        let is_same_shape = (before.width(), before.height(), before.colour_range())
+            == (after.width(), after.height(), after.colour_range());
+        // Across a change of video mode nothing lies between, and that is no failure.
+        if !is_same_shape {
+            return Ok(newer.clone());
+        }
+        let buffer =
+            self.0.picture_between(before, after).map_err(|error| MakerError(error.to_string()))?;
+        Ok(CapturedFrame { buffer, sample: newer.sample })
+    }
 }
 
 /// The operating system and its version, for the About window and bug reports.

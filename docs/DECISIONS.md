@@ -405,14 +405,15 @@ Step four, the rest (2026-11-27):
   preference order at the picked size and rate. Automatic mode can still take MJPEG, for
   instance to match the HDMI input's size (D-009).
 
-## D-020 — Frame generation, first step: timing and a stand-in blend
+## D-020 — Frame generation: timing, a stand-in blend, and NVIDIA's effect
 
 - **Want** (owner's request, 2026-11-27): in-between pictures for smoother motion. This breaks
   the spec's goal of at most one display frame of added delay, so it is **off unless switched
   on** (Settings › Picture › Experimental), and Windows only.
-- **This step** builds everything but the generator. In place of a generated picture the video
-  surface mixes the two neighbouring pictures half and half, on the graphics card. A real
-  generator is a later step.
+- **Two sources** of in-between pictures: NVIDIA frame generation when the user points PortaCap
+  at its runtime, and otherwise a stand-in in which the video surface mixes the two
+  neighbouring pictures half and half, on the graphics card. AMD cards are left for later (no
+  card to test with).
 - **Delay:** a picture in between needs the one after it. On arrival of a new picture the screen
   shows the in-between one, and the real one half a source period later (8 ms at 60 new
   pictures a second, 17 ms at 30), rounded to screen refreshes. The latency figure in the stats
@@ -422,6 +423,25 @@ Step four, the rest (2026-11-27):
   needs about 110 Hz or more; 30 fps needs 60 Hz or more). Otherwise the newest picture is shown.
   While the setting is on, drawing is paced to the display (D-017), which can add up to one
   refresh of delay even when the pacer is not acting.
+- **A generator takes time**, so it runs on its own thread (`capture_core::MakerThread`), is
+  asked on every new picture, and only its newest answer counts. The earlier real picture stays
+  up until the answer is there, for at most half a source period; later than that, the newest
+  picture is shown without one. It is asked only while the pacer is acting. If it fails, only
+  real pictures are shown, the app says why, and switching the setting off and on tries again.
+- **NVIDIA** (`crates/nvidia-frame-generation`): the "Video Frame Generation" effect of the Video
+  Effects runtime, in its middle quality mode. Both pictures are uploaded and turned into BGRA,
+  the effect runs, and the result comes back as NV12 in ordinary memory, shown like a captured
+  picture, so the renderer needs no change. NVIDIA's image functions do both conversions on the
+  graphics card, with the BT.601 matrix the video surface draws with. Handing the result to the
+  renderer inside the card would save the copies and is not done.
+- **Nothing of NVIDIA's is shipped.** Its licence does not allow the runtime in a public
+  repository, and distributing it with an app carries conditions the project does not meet. The
+  user installs it and chooses the folder holding its libraries; PortaCap loads them from that
+  folder only, while it runs. The declarations follow NVIDIA's MIT-licensed headers
+  (`crates/nvidia-frame-generation/LICENSE-NVIDIA-HEADERS`).
+- **Two traps**, found by running it: the effect needs a CUDA stream before it loads, and it
+  keeps the address of each image description it is given, although the header says it copies
+  it. A moved description makes the run fail with "pixel format is not accommodated".
 - **New pictures** are told from repeats by comparing brightness at every fourth pixel
   (`Nv12Image::is_new_picture_after`), because an MS2130's repeats are not byte-identical and
   the 144-point fingerprint cannot allow for that. Changes too small to pass the limit are

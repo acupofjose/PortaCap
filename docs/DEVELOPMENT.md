@@ -68,6 +68,7 @@ apps read capture devices. To see the prompt again:
 | `crates/signal-probe` | vendor HDMI input timing (allow-list, read-only; D-007) |
 | `crates/capture-macos` | AVFoundation capture (the only `unsafe` capture code) |
 | `crates/capture-windows` | Media Foundation capture and Windows services (D-018) |
+| `crates/nvidia-frame-generation` | frame generation through NVIDIA's runtime (Windows, D-020) |
 | `crates/audio-passthrough` | audio streams via cpal (CoreAudio, WASAPI) |
 | `crates/portacap-app` | the GPUI app |
 | `docs/` | spec, decisions, status, latency log |
@@ -94,6 +95,14 @@ PATH=/opt/homebrew/opt/llvm/bin:$PATH \
 ```
 
 On a Windows PC: `$env:PORTACAP_FAKE="normal"; cargo run -p portacap-app --release`.
+
+The NVIDIA frame generation tests need an NVIDIA card and runtime, so they are ignored by
+default. In PowerShell:
+
+```powershell
+$env:PORTACAP_NVIDIA_RUNTIME = "<folder holding NVVideoEffects.dll>"
+cargo test -p nvidia-frame-generation -p portacap-app -- --ignored nvidia halfway colours sizes
+```
 
 Code conventions (for people and AI coding agents) are in [`CLAUDE.md`](../CLAUDE.md).
 

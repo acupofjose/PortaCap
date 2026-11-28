@@ -50,17 +50,21 @@ pub fn centred_message(title: &str, lines: &[String], extra: Option<AnyElement>)
         .into_any_element()
 }
 
-/// One-line message at the bottom, for things like "volume 60 %".
+/// Short message at the bottom, for things like "volume 60 %". A long one, such as a failure
+/// naming a folder, wraps instead of running off the window.
 pub fn status_toast(text: &str) -> AnyElement {
     div()
         .absolute()
         .bottom_4()
         .left_0()
         .right_0()
+        .px_4()
         .flex()
         .justify_center()
         .child(
             div()
+                .max_w(gpui::px(640.0))
+                .min_w_0()
                 .px_3()
                 .py_1()
                 .rounded_md()

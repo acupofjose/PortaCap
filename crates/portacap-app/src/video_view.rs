@@ -12,13 +12,15 @@
 //!   drops a frame when two arrive between refreshes (a 120 fps stick on a 120 Hz display), so
 //!   it is used only while the UI is in front of the game. Measured 2026-11-24 on an MS2130.
 //!
-//! With frame generation on (D-020) drawing is always paced, because in-between pictures are
-//! timed against the display's refreshes. `in_between.rs` says which refresh shows what.
+//! While frame generation runs (D-020) drawing is paced too, because in-between pictures are
+//! timed against the display's refreshes. `in_between.rs` says which refresh shows what. Once it
+//! has failed, plain video is drawn on arrival again.
 //!
 //! A frame reaches the screen through GPUI's `surface()` with no conversion on the CPU. On
 //! macOS the `CVPixelBuffer` goes to it as it is. On Windows the picture's memory is shared
 //! with it and uploaded to the graphics card when drawn (D-018). See `frame_bridge`.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -28,7 +30,7 @@ use capture_core::{
 use display_geometry::{AspectOverride, Rect, ScalingMode, Size, place_video};
 use gpui::{AnyElement, Context, IntoElement, ObjectFit, Render, Window, div, prelude::*, px};
 
-use crate::in_between::InBetweenPictures;
+use crate::in_between::{InBetweenPictures, RefreshPicture};
 use crate::platform::{self, CapturedFrame};
 
 /// While paced, keep redrawing on every display refresh for this long after the last new frame. Longer than
@@ -58,6 +60,8 @@ pub struct VideoView {
     pub is_ui_animating: bool,
     /// Present while frame generation is on.
     in_between: Option<InBetweenPictures>,
+    /// The NVIDIA runtime folder last asked for.
+    nvidia_folder: Option<PathBuf>,
     /// Arrival time of the oldest picture taken but not yet drawn by itself, for the latency
     /// figure. With frame generation on, that includes the time it is held back.
     undrawn_arrival_micros: Option<u64>,
@@ -82,6 +86,7 @@ impl VideoView {
             reserved_height: 0.0,
             is_ui_animating: false,
             in_between: None,
+            nvidia_folder: None,
             undrawn_arrival_micros: None,
         }
     }
@@ -91,18 +96,32 @@ impl VideoView {
         self.current_frame = None;
         self.undrawn_arrival_micros = None;
         if let Some(in_between) = &mut self.in_between {
-            *in_between = InBetweenPictures::default();
+            in_between.forget_pictures();
         }
         // Drain anything still in the slot from the old source.
         let _ = self.frames.take();
     }
 
-    /// Turns frame generation on or off. It stays off where it cannot be offered.
-    pub fn set_frame_generation(&mut self, is_on: bool) {
+    /// Turns frame generation on or off, made by the NVIDIA card when `nvidia_folder` holds
+    /// its runtime. It stays off where it cannot be offered.
+    pub fn set_frame_generation(&mut self, is_on: bool, nvidia_folder: Option<&Path>) {
         let is_wanted = is_on && platform::CAN_MIX_PICTURES;
-        if is_wanted != self.in_between.is_some() {
-            self.in_between = is_wanted.then(InBetweenPictures::default);
+        let is_same_folder = self.nvidia_folder.as_deref() == nvidia_folder;
+        if is_wanted == self.in_between.is_some() && is_same_folder {
+            return;
         }
+        self.nvidia_folder = nvidia_folder.map(Path::to_path_buf);
+        self.in_between = is_wanted.then(|| InBetweenPictures::start(nvidia_folder));
+    }
+
+    /// Why NVIDIA frame generation has stopped, if it has.
+    pub fn frame_generation_failure(&self) -> Option<&str> {
+        self.in_between.as_ref().and_then(InBetweenPictures::failure)
+    }
+
+    /// The same, but only the first time after it happened, to tell the user once.
+    pub fn take_new_frame_generation_failure(&mut self) -> Option<String> {
+        self.in_between.as_mut().and_then(InBetweenPictures::take_new_failure)
     }
 
     /// What frame generation is doing, or `None` while it is off.
@@ -113,7 +132,8 @@ impl VideoView {
     /// Whether the view is redrawing on every display refresh. Then a frame arriving needs no
     /// wake-up: the next refresh picks it up.
     pub fn is_paced(&self) -> bool {
-        let wants_pacing = self.is_ui_animating || self.in_between.is_some();
+        let makes_in_between = self.in_between.as_ref().is_some_and(InBetweenPictures::is_running);
+        let wants_pacing = self.is_ui_animating || makes_in_between;
         wants_pacing && self.last_new_frame_at.is_some_and(|at| at.elapsed() < PACING_HOLD)
     }
 
@@ -131,21 +151,20 @@ impl VideoView {
         self.current_frame = Some(frame);
     }
 
-    /// The earlier picture to mix into the current one on this refresh. `None` draws the
-    /// current picture by itself, which is when its wait since arriving is recorded.
-    fn choose_earlier_picture(&mut self) -> Option<CapturedFrame> {
+    /// What this refresh shows. When that is the newest picture by itself, its wait since
+    /// arriving is recorded.
+    fn choose_picture(&mut self) -> RefreshPicture {
         let now_micros = monotonic_micros();
-        let earlier = self
-            .in_between
-            .as_mut()
-            .and_then(|in_between| in_between.earlier_for_refresh(now_micros));
-        if earlier.is_none()
+        let choice = self.in_between.as_mut().map_or(RefreshPicture::Newest, |in_between| {
+            in_between.picture_for_refresh(now_micros)
+        });
+        if matches!(choice, RefreshPicture::Newest)
             && let Some(arrival_micros) = self.undrawn_arrival_micros.take()
             && let Ok(mut cadence) = self.cadence.lock()
         {
             cadence.record_paint_latency(now_micros.saturating_sub(arrival_micros));
         }
-        earlier
+        choice
     }
 
     /// Where the picture goes in the space the window leaves for it, in logical pixels.
@@ -194,7 +213,7 @@ impl Render for VideoView {
         if self.is_paced() {
             window.request_animation_frame();
         }
-        let earlier = self.choose_earlier_picture();
+        let choice = self.choose_picture();
         let container = div().size_full().relative().bg(gpui::black());
         let Some(frame) = self.current_frame.clone() else { return container };
         if !self.is_drawable(&frame) {
@@ -202,7 +221,7 @@ impl Render for VideoView {
         }
 
         let placement = self.place(&frame, window);
-        let Some(picture) = picture_element(&frame, earlier.as_ref()) else { return container };
+        let Some(picture) = picture_element(&frame, &choice) else { return container };
         container.child(
             div()
                 .absolute()
@@ -215,13 +234,17 @@ impl Render for VideoView {
     }
 }
 
-/// The frame as a GPU video surface, without copying it, with `earlier` mixed in if given.
-fn picture_element(frame: &CapturedFrame, earlier: Option<&CapturedFrame>) -> Option<AnyElement> {
-    let source = match earlier {
-        Some(earlier) => {
-            crate::frame_bridge::to_mixed_gpui_surface(&earlier.buffer, &frame.buffer)?
+/// The chosen picture as a GPU video surface, without copying it; `newest` is the frame on
+/// screen, which the choice may replace or mix into.
+fn picture_element(newest: &CapturedFrame, choice: &RefreshPicture) -> Option<AnyElement> {
+    let source = match choice {
+        RefreshPicture::Newest => crate::frame_bridge::to_gpui_surface(&newest.buffer)?,
+        RefreshPicture::Earlier(other) | RefreshPicture::Made(other) => {
+            crate::frame_bridge::to_gpui_surface(&other.buffer)?
         }
-        None => crate::frame_bridge::to_gpui_surface(&frame.buffer)?,
+        RefreshPicture::Mixed(earlier) => {
+            crate::frame_bridge::to_mixed_gpui_surface(&earlier.buffer, &newest.buffer)?
+        }
     };
     Some(gpui::surface(source).size_full().object_fit(ObjectFit::Fill).into_any_element())
 }

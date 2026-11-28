@@ -15,6 +15,10 @@
   `gpui::surface()`, with no CPU copies of pixel data. On Windows: Media Foundation → one copy
   into `Nv12Image` → `gpui::surface()`, which uploads the planes to the graphics card. Never
   convert pixels on the CPU.
+- NVIDIA frame generation (D-020) loads a runtime the user installs. Never add NVIDIA
+  libraries or models to the repository or the app download, and keep speed or quality
+  measurements of them out of the repository and anything public (their licence forbids
+  publishing them).
 - Never write to capture-device firmware, EEPROM or EDID. Vendor HID access is read-only and
   only for allow-listed chips (`crates/signal-probe`).
 - Run without hardware: `PORTACAP_FAKE=normal cargo run -p portacap-app`
@@ -31,6 +35,7 @@
 | `signal-probe` | vendor HDMI input timing: allow-list, read command, decoding (D-007) | internal only |
 | `capture-macos` | AVFoundation via objc2, and the HID transport for `signal-probe`; all macOS capture `unsafe` lives here | objc2 family, internal |
 | `capture-windows` | Media Foundation via the `windows` crate, same names as `capture-macos`, and the HID transport for `signal-probe`; all its `unsafe` is in Windows-only modules | `windows`, internal |
+| `nvidia-frame-generation` | in-between pictures from NVIDIA's runtime, loaded at run time (D-020); all its `unsafe` is in Windows-only modules | `windows`, `thiserror`, internal |
 | `audio-passthrough` | cpal streams on their own thread | cpal, rtrb |
 | `portacap-app` | GPUI window, views, settings, shortcuts | gpui, gpui-kit |
 
@@ -45,16 +50,16 @@ pure goes there, with tests.
 - Small functions: aim for under 40 lines, one job each. At most about three levels of
   nesting; use early returns and `let ... else`.
 - Modules: one concept per file; no `mod.rs`. Platform code only in `capture-macos`,
-  `capture-windows`, `audio-passthrough`, the app's `frame_bridge.rs` and `platform.rs`, and
-  the frame-drawing functions in `video_view.rs`.
+  `capture-windows`, `nvidia-frame-generation`, `audio-passthrough`, the app's
+  `frame_bridge.rs` and `platform.rs`, and the frame-drawing functions in `video_view.rs`.
 - Docs: `///` on every public item saying what, why, and errors. A `//!` header on every module
   explaining its role.
 - Comments explain WHY (hardware quirks, Apple API traps), not WHAT. Link the source.
 - Errors: `thiserror` enums in library crates that already have dependencies; hand-written
   `Display` in the dependency-free crates; `anyhow` only in the binary. No `unwrap()` or
   `expect()` outside tests (clippy denies `unwrap_used`).
-- `unsafe`: only in `capture-macos`, `capture-windows` (its Windows-only modules) and
-  `portacap-app/src/frame_bridge.rs`. Every block has a `// SAFETY:` comment. Wrap
+- `unsafe`: only in `capture-macos`, `capture-windows` and `nvidia-frame-generation` (their
+  Windows-only modules) and `portacap-app/src/frame_bridge.rs`. Every block has a `// SAFETY:` comment. Wrap
   Objective-C and Windows API calls in small safe functions. Never let an
   Objective-C exception cross into Rust: validate inputs before calling (e.g. frame durations
   are taken from the device's own ranges, never built by hand).

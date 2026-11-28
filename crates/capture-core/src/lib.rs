@@ -19,6 +19,7 @@ pub mod frame_pacer;
 pub mod input_follow;
 pub mod luma_plane;
 pub mod mailbox;
+pub mod maker_thread;
 pub mod mode_selection;
 pub mod native_media_type;
 pub mod negotiation;
@@ -41,6 +42,7 @@ pub use frame_pacer::{FramePacer, PacedPicture, PacingCounts, PacingState};
 pub use input_follow::InputResolutionFollower;
 pub use luma_plane::{BLANK_LUMA_MAX, LumaPlane, LumaSummary};
 pub use mailbox::FrameMailbox;
+pub use maker_thread::{InBetweenMaker, MakerError, MakerReply, MakerThread};
 pub use mode_selection::{
     ModeChange, ModeOptions, Resolution, apply_mode_change, frame_rate_label, mode_summary,
     pixel_format_labels,

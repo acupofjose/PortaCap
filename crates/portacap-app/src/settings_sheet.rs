@@ -28,6 +28,7 @@ use crate::actions::{
     CheckForUpdates, HAS_WINDOW_MENU_BAR, Quit, ReportIssue, SHORTCUT_HELP, ShowAbout,
     ShowLicenses, ToggleFullScreen,
 };
+use crate::help_text;
 use crate::platform;
 use crate::player_view::PlayerView;
 use mode_selects::ModeSelects;
@@ -64,6 +65,10 @@ pub enum PanelAction {
     SetRefreshCeiling(f64),
     /// Turn frame generation on or off.
     ToggleFrameGeneration,
+    /// Pick the folder holding NVIDIA's frame generation libraries.
+    ChooseNvidiaFolder,
+    /// Stop using NVIDIA's libraries and blend pictures instead.
+    ForgetNvidiaFolder,
     /// Mute or unmute.
     ToggleMute,
     /// Change the volume by this fraction (0–1 scale).
@@ -118,6 +123,10 @@ pub struct PanelData {
     pub refresh_ceiling_hz: f64,
     /// Whether frame generation is on.
     pub frame_generation: bool,
+    /// The NVIDIA runtime folder in use, as text. `None` blends pictures.
+    pub nvidia_runtime_folder: Option<String>,
+    /// Why NVIDIA frame generation has stopped, if it has.
+    pub frame_generation_failure: Option<String>,
     /// Output volume, 0–100.
     pub volume_percent: u32,
     /// Whether audio is muted.
@@ -321,16 +330,43 @@ fn frame_generation_section(data: &PanelData, player: &WeakEntity<PlayerView>) -
         PanelAction::ToggleFrameGeneration,
         player,
     );
-    section(
-        "Experimental",
-        vec![
-            setting_line("In-between pictures", frame_generation),
-            text_line(
-                "A test: blends neighbouring pictures, and delays the game by half a picture. \
-                 The screen must refresh about twice as often as the game draws.",
-            ),
-        ],
-    )
+    let folder = data.nvidia_runtime_folder.as_deref();
+    let mut rows = vec![
+        setting_line("In-between pictures", frame_generation),
+        text_line(
+            "Experimental. Delays the game by about half a picture. The screen must refresh \
+             about twice as often as the game draws.",
+        ),
+        text_line(&frame_generation_source(folder)),
+    ];
+    if let Some(failure) = &data.frame_generation_failure {
+        rows.push(text_line(&help_text::frame_generation_failure(failure)));
+    }
+    rows.push(nvidia_folder_buttons(folder.is_some(), player));
+    section("Experimental", rows)
+}
+
+/// Says where the in-between pictures come from.
+fn frame_generation_source(nvidia_folder: Option<&str>) -> String {
+    match nvidia_folder {
+        Some(folder) => format!("Made by your NVIDIA card, with the libraries in {folder}"),
+        None => "Now a simple blend of neighbouring pictures. For NVIDIA frame generation, \
+                 install NVIDIA's Video Effects runtime and choose the folder with its libraries."
+            .to_string(),
+    }
+}
+
+fn nvidia_folder_buttons(has_folder: bool, player: &WeakEntity<PlayerView>) -> AnyElement {
+    let button = |id: &'static str, label: &'static str, action: PanelAction| {
+        let button = Button::new(id).outline().xsmall().label(label);
+        button.on_click(dispatch(action, player)).into_any_element()
+    };
+    let choose =
+        button("settings-nvidia-folder", "Choose NVIDIA folder…", PanelAction::ChooseNvidiaFolder);
+    let forget = has_folder.then(|| {
+        button("settings-nvidia-forget", "Use the blend", PanelAction::ForgetNvidiaFolder)
+    });
+    div().flex().gap_2().pt_1().child(choose).children(forget).into_any_element()
 }
 
 fn audio_tab(data: &PanelData, player: &WeakEntity<PlayerView>) -> Vec<AnyElement> {
@@ -715,6 +751,8 @@ mod tests {
             allow_compressed_modes: false,
             refresh_ceiling_hz: 120.0,
             frame_generation: false,
+            nvidia_runtime_folder: None,
+            frame_generation_failure: None,
             volume_percent: 100,
             is_muted: false,
             av_offset_ms: 0,

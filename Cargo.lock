@@ -4787,6 +4787,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "nvidia-frame-generation"
+version = "1.1.0"
+dependencies = [
+ "capture-core",
+ "thiserror 2.0.21",
+ "windows 0.62.2",
+]
+
+[[package]]
 name = "objc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5730,6 +5739,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "gpui-pre",
+ "nvidia-frame-generation",
  "objc2-core-foundation",
  "objc2-core-video",
  "serde",

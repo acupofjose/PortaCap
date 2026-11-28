@@ -4,10 +4,13 @@
 //! The keyboard shortcuts and the panel share these methods, so a device or
 //! mode switch behaves the same however it was asked for.
 
+use std::path::PathBuf;
+
 use capture_core::{ModeChange, ModeChoice, ModeOptions, apply_mode_change, mode_summary};
-use gpui::{App, Context};
+use gpui::{App, Context, PathPromptOptions};
 
 use super::PlayerView;
+use crate::platform;
 use crate::settings::SavedModeSetting;
 use crate::settings_sheet::{DeviceRow, PanelAction, PanelData};
 
@@ -51,6 +54,12 @@ impl PlayerView {
             allow_compressed_modes: self.settings.allow_compressed_modes,
             refresh_ceiling_hz: self.settings.display_refresh_hz,
             frame_generation: self.settings.frame_generation,
+            nvidia_runtime_folder: self
+                .settings
+                .nvidia_runtime_folder
+                .as_ref()
+                .map(|folder| folder.display().to_string()),
+            frame_generation_failure: video.frame_generation_failure().map(str::to_string),
             volume_percent: (self.audio_control.volume() * 100.0).round() as u32,
             is_muted: self.audio_control.is_muted(),
             av_offset_ms: self.audio_control.av_offset_ms(),
@@ -74,6 +83,8 @@ impl PlayerView {
             PanelAction::ToggleCompressedModes => self.toggle_compressed_modes(cx),
             PanelAction::SetRefreshCeiling(hz) => self.set_refresh_ceiling(hz, cx),
             PanelAction::ToggleFrameGeneration => self.toggle_frame_generation(cx),
+            PanelAction::ChooseNvidiaFolder => Self::choose_nvidia_folder(cx),
+            PanelAction::ForgetNvidiaFolder => self.set_nvidia_folder(None, cx),
             PanelAction::ToggleMute => self.toggle_mute_now(cx),
             PanelAction::ChangeVolume(step) => self.change_volume(step.clamp(-1.0, 1.0), cx),
             PanelAction::ChangeAvOffset(step_ms) => self.change_av_offset(step_ms, cx),
@@ -224,11 +235,50 @@ impl PlayerView {
     }
 
     fn toggle_frame_generation(&mut self, cx: &mut Context<Self>) {
-        let is_on = !self.settings.frame_generation;
-        self.settings.frame_generation = is_on;
+        self.settings.frame_generation = !self.settings.frame_generation;
         self.settings.save();
+        self.apply_frame_generation(cx);
+    }
+
+    /// Asks for the NVIDIA runtime folder with the system's folder dialog.
+    fn choose_nvidia_folder(cx: &mut Context<Self>) {
+        let chosen = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Use folder".into()),
+        });
+        cx.spawn(async move |player, cx| {
+            // No folder: the dialog was closed, or could not be shown.
+            let Ok(Ok(Some(folders))) = chosen.await else { return };
+            let Some(folder) = folders.into_iter().next() else { return };
+            // The window may have closed meanwhile; then there is nothing to set.
+            let _ = player.update(cx, |view, cx| view.accept_nvidia_folder(folder, cx));
+        })
+        .detach();
+    }
+
+    /// Takes `folder` as the NVIDIA runtime folder if it holds the libraries.
+    pub(super) fn accept_nvidia_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        match platform::nvidia_folder_problem(&folder) {
+            Some(problem) => self.show_status(&problem),
+            None => self.set_nvidia_folder(Some(folder), cx),
+        }
+        cx.notify();
+    }
+
+    fn set_nvidia_folder(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.settings.nvidia_runtime_folder = folder;
+        self.settings.save();
+        self.apply_frame_generation(cx);
+    }
+
+    /// Passes the frame generation settings on to the video view.
+    fn apply_frame_generation(&mut self, cx: &mut Context<Self>) {
+        let is_on = self.settings.frame_generation;
+        let folder = self.settings.nvidia_runtime_folder.clone();
         self.video_view.update(cx, |video, cx| {
-            video.set_frame_generation(is_on);
+            video.set_frame_generation(is_on, folder.as_deref());
             cx.notify();
         });
     }
@@ -601,6 +651,21 @@ pub(super) mod tests {
 
         click(&player, cx, PanelAction::ToggleFrameGeneration);
         assert!(!is_running(&player, cx));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[gpui::test]
+    fn a_folder_without_the_nvidia_runtime_is_not_saved(cx: &mut TestAppContext) {
+        let (player, path) = open_view(cx, "nvidia-folder");
+        update(&player, cx, |view, _, cx| {
+            view.accept_nvidia_folder(PathBuf::from("no such folder"), cx);
+        });
+        read(&player, cx, |view, _| {
+            assert!(view.settings.nvidia_runtime_folder.is_none());
+            let status = view.status.as_ref().map(|(text, _)| text.as_str());
+            assert!(status.is_some_and(|text| text.contains("NVVideoEffects.dll")), "{status:?}");
+        });
         let _ = std::fs::remove_file(path);
     }
 

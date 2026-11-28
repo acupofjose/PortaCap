@@ -8,6 +8,7 @@ members = [
     "crates/signal-probe",
     "crates/capture-macos",
     "crates/capture-windows",
+    "crates/nvidia-frame-generation",
     "crates/audio-passthrough",
     "crates/portacap-app",
 ]
@@ -20,6 +21,7 @@ default-members = [
     "crates/fake-capture",
     "crates/signal-probe",
     "crates/capture-windows",
+    "crates/nvidia-frame-generation",
 ]
 
 [workspace.package]
@@ -38,6 +40,7 @@ fake-capture = { path = "crates/fake-capture" }
 signal-probe = { path = "crates/signal-probe" }
 capture-macos = { path = "crates/capture-macos" }
 capture-windows = { path = "crates/capture-windows" }
+nvidia-frame-generation = { path = "crates/nvidia-frame-generation" }
 audio-passthrough = { path = "crates/audio-passthrough" }
 
 # UI. See docs/DECISIONS.md (D-001) for why this is the crates.io release

@@ -186,6 +186,25 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   jitter 0.41 ms, p95 20.7 ms. Both p95 figures include the hold. `fmt`, clippy and the workspace
   tests pass. **Not checked:** how the motion looks to the eye, the same runs with the setting
   off, the underruns and audio over a longer run, and the fake device on macOS since the change.
+- 2026-11-28, Windows, **room for a real generator** (D-020): the pacer waits for a picture
+  that takes time, and a maker thread runs it. `fmt`, clippy and the workspace tests pass, with
+  new tests using stand-in makers. The app has no generator yet. **Not checked:** the app on
+  screen since this change (the stats line's wording changed), and anything on macOS.
+- 2026-11-28, Windows, **NVIDIA frame generation** (D-020, `crates/nvidia-frame-generation`),
+  on an RTX 5070 with driver 621.01 and the runtime from `nvidia-vfx` 0.2.0.0. The ignored
+  tests pass: NV12 colours survive the trip through the card in both ranges, a moving test
+  square is drawn between its two positions, and the app's pacing code gets a finished picture
+  from the card. `fmt`, clippy and the workspace tests pass.
+  On screen with the fake device (`normal`, `30in60`; release build, window captures):
+  generated pictures reached the window between real ones, in the right colours. With a folder
+  that has no runtime, the message appeared and plain video carried on. That run showed three
+  faults, since fixed and seen fixed in a second run (the third by test only): a long message
+  ran off both sides of the window, the stats line still said "measuring", and drawing stayed
+  tied to the display after the failure.
+  **Not checked:** pacing (the screen was not refreshing at its full rate during these runs;
+  repeat on an otherwise idle PC), the folder button, the capture stick, motion in games by
+  eye, sound while it runs, another card or runtime version, NVIDIA's SDK installer folder
+  layout, and compiling on macOS or Linux.
 - 2026-11-28, `main` merged with the Windows work of 2026-11-27: on the Mac fmt, clippy
   (`-D warnings`) and all tests pass, and the Windows clippy cross-check passes.
 - 2026-11-28, **HDMI input reading written for macOS** (D-007), the one feature Windows had

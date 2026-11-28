@@ -61,7 +61,18 @@ pub fn frame_generation_line(state: PacingState, counts: PacingCounts) -> String
         PacingState::SourceTooSlow => "waiting, under 20 pictures a second".to_string(),
         PacingState::ScreenTooSlow => "waiting, screen refresh is too slow".to_string(),
     };
-    format!("in-between {status} · blended {} · cut short {}", counts.blended, counts.cut_short)
+    format!(
+        "in-between {status} · shown {} · late {} · cut short {}",
+        counts.shown, counts.late, counts.cut_short
+    )
+}
+
+/// The stats overlay's line once frame generation has failed; its counts mean nothing then.
+pub const FRAME_GENERATION_STOPPED_LINE: &str = "in-between stopped · reason in Settings";
+
+/// Shown when NVIDIA frame generation stops, with the runtime's reason.
+pub fn frame_generation_failure(reason: &str) -> String {
+    format!("NVIDIA frame generation stopped, showing plain video: {reason}")
 }
 
 /// Shown when camera permission is missing.

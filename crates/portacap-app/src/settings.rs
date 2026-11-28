@@ -58,6 +58,9 @@ pub struct Settings {
     /// Whether in-between pictures are shown for smoother motion, at the cost of delay
     /// (experimental, Windows only, D-020).
     pub frame_generation: bool,
+    /// Folder holding NVIDIA's Video Effects libraries, which the user installs. With one,
+    /// the in-between pictures are made by the NVIDIA card; without, they are blended.
+    pub nvidia_runtime_folder: Option<PathBuf>,
     /// Whether the stats overlay is visible.
     pub show_stats: bool,
     /// Whether the status bar (device, mode, signal, audio) is shown under the picture.
@@ -171,6 +174,7 @@ impl Default for Settings {
             allow_compressed_modes: true,
             display_refresh_hz: 120.0,
             frame_generation: false,
+            nvidia_runtime_folder: None,
             show_stats: false,
             show_status_bar: true,
             window_size: None,
