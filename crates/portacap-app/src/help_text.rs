@@ -21,18 +21,26 @@ pub const NO_PICTURE_STEPS: &[&str] = &[
 const USB_PORT_STEP: &str =
     "Plug the capture stick straight into a USB-C/Thunderbolt port, not a hub.";
 /// Which port to use; the last of the no-picture steps.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 const USB_PORT_STEP: &str =
     "Plug the capture stick straight into a USB 3 port on the computer, not a hub.";
+/// Which port to use; the last of the no-picture steps.
+#[cfg(target_os = "ios")]
+const USB_PORT_STEP: &str =
+    "Plug the capture stick straight into the iPad's USB-C port; an M-series iPad has USB 3.";
 
 /// What PortaCap is, for the About window.
 #[cfg(target_os = "macos")]
 pub const ABOUT_DESCRIPTION: &str =
     "Plays a game console on your Mac through a USB HDMI capture device.";
 /// What PortaCap is, for the About window.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 pub const ABOUT_DESCRIPTION: &str =
     "Plays a game console on your PC through a USB HDMI capture device.";
+/// What PortaCap is, for the About window.
+#[cfg(target_os = "ios")]
+pub const ABOUT_DESCRIPTION: &str =
+    "Plays a game console on your iPad through a USB HDMI capture device.";
 
 /// Shown when the device looks like it sits on a USB 2 link.
 pub const USB2_WARNING: &str = "This device seems to be on a USB 2 link: raw 1080p60 does not fit, \
@@ -84,7 +92,11 @@ pub const CAMERA_PERMISSION_BODY: &str = "macOS treats capture cards as cameras 
      microphone. Allow PortaCap under System Settings > Privacy & Security > Camera and Microphone, \
      then reopen PortaCap.";
 /// Why, in plain words.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
+pub const CAMERA_PERMISSION_BODY: &str = "iPadOS treats capture cards as cameras and their audio \
+     as a microphone. Turn on Camera and Microphone for PortaCap in Settings > Apps > PortaCap.";
+/// Why, in plain words.
+#[cfg(target_os = "windows")]
 pub const CAMERA_PERMISSION_BODY: &str = "Windows treats capture cards as cameras and their audio \
      as a microphone. Turn on \"Let desktop apps access your camera\" and \"…your microphone\" \
      under Settings > Privacy & security, then reopen PortaCap.";
@@ -95,7 +107,11 @@ pub const CAMERA_UNANSWERED_BODY: &str = "macOS did not show the camera question
      when PortaCap is started from another app. Quit PortaCap, open it from Finder, and click Allow \
      when macOS asks for the camera and microphone.";
 /// Shown when the permission question was asked and nothing was decided.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
+pub const CAMERA_UNANSWERED_BODY: &str = "iPadOS did not decide about camera access. Turn on \
+     Camera and Microphone for PortaCap in Settings > Apps > PortaCap, then reopen PortaCap.";
+/// Shown when the permission question was asked and nothing was decided.
+#[cfg(target_os = "windows")]
 pub const CAMERA_UNANSWERED_BODY: &str = "Windows did not decide about camera access. Turn on \
      \"Let desktop apps access your camera\" and \"…your microphone\" under Settings > Privacy & \
      security, then reopen PortaCap.";
@@ -105,7 +121,12 @@ pub const CAMERA_UNANSWERED_BODY: &str = "Windows did not decide about camera ac
 pub const CAMERA_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera";
 /// Deep link to the Camera privacy settings.
-#[cfg(not(target_os = "macos"))]
+// `UIApplicationOpenSettingsURLString`: the app's own page in Settings, where its camera and
+// microphone switches are. iPadOS offers no deeper link.
+#[cfg(target_os = "ios")]
+pub const CAMERA_SETTINGS_URL: &str = "app-settings:";
+/// Deep link to the Camera privacy settings.
+#[cfg(target_os = "windows")]
 pub const CAMERA_SETTINGS_URL: &str = "ms-settings:privacy-webcam";
 
 /// Shown when nothing is plugged in.
@@ -113,6 +134,10 @@ pub const CAMERA_SETTINGS_URL: &str = "ms-settings:privacy-webcam";
 pub const NO_DEVICE_TEXT: &str =
     "Plug in a USB HDMI capture device. It appears here as soon as macOS sees it.";
 /// Shown when nothing is plugged in.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
+pub const NO_DEVICE_TEXT: &str =
+    "Plug in a USB HDMI capture device. It appears here as soon as iPadOS sees it.";
+/// Shown when nothing is plugged in.
+#[cfg(target_os = "windows")]
 pub const NO_DEVICE_TEXT: &str =
     "Plug in a USB HDMI capture device. It appears here as soon as Windows sees it.";

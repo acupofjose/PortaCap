@@ -9,7 +9,8 @@ pub const PLAYER_CONTEXT: &str = "PortaCapPlayer";
 
 /// Whether the app draws its own menu bar in the title bar. macOS has the system's menu bar at
 /// the top of the screen; Windows shows none, so without this the menus could not be reached.
-pub const HAS_WINDOW_MENU_BAR: bool = cfg!(not(target_os = "macos"));
+/// The iPad app has no title bar: its commands are in the settings sheet.
+pub const HAS_WINDOW_MENU_BAR: bool = cfg!(target_os = "windows");
 
 actions!(
     portacap,
@@ -40,17 +41,17 @@ actions!(
 
 // The system's usual shortcuts: ⌘ on macOS, Ctrl on Windows. GPUI's "secondary-" modifier
 // would say this once, but `KeyBinding::new` panics on it (it only parses in keymap files).
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const QUIT_KEYS: &str = "cmd-q";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const SETTINGS_KEYS: &str = "cmd-,";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const FULL_SCREEN_KEYS: &str = "ctrl-cmd-f";
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 const QUIT_KEYS: &str = "ctrl-q";
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 const SETTINGS_KEYS: &str = "ctrl-,";
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 const FULL_SCREEN_KEYS: &str = "f11";
 
 /// Binds every shortcut and the global quit action.
@@ -183,27 +184,27 @@ pub const SHORTCUT_HELP: &[(&str, &str)] = &[
     (QUIT_HELP, "quit"),
 ];
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const FULL_SCREEN_HELP: &str = "F / ⌃⌘F";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const SETTINGS_HELP: &str = ",  / ⌘,";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const QUIT_HELP: &str = "⌘Q";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 const VIDEO_MODE_HELP: &str = "V / ⇧V";
 /// The next-audio-input shortcut as this system writes it, for help text and messages.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 pub const NEXT_AUDIO_INPUT_HELP: &str = "⇧A";
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 const FULL_SCREEN_HELP: &str = "F / F11";
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 const SETTINGS_HELP: &str = ",  / Ctrl+,";
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 const QUIT_HELP: &str = "Ctrl+Q";
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 const VIDEO_MODE_HELP: &str = "V / Shift+V";
 /// The next-audio-input shortcut as this system writes it, for help text and messages.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
 pub const NEXT_AUDIO_INPUT_HELP: &str = "Shift+A";
 
 #[cfg(test)]
@@ -222,7 +223,7 @@ mod tests {
         });
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     #[test]
     fn shortcut_help_uses_no_mac_key_symbols() {
         for (keys, meaning) in SHORTCUT_HELP {

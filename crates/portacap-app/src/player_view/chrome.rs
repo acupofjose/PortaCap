@@ -23,11 +23,12 @@ use gpui_kit::component::{
 
 use super::PlayerView;
 use crate::help_text;
-use crate::settings_sheet::{SHEET_WIDTH, SettingsSheet};
+use crate::settings_sheet::SettingsSheet;
+use crate::touch_layout::{
+    CONTROL_SIZE, IS_TOUCH_FIRST, SHEET_HEADER_TOP_PADDING, SHEET_WIDTH, STATUS_BAR_HEIGHT,
+    STATUS_BAR_SIDE_PADDING, TOUCH_TARGET, touch_target,
+};
 
-/// Height of the status bar under the picture, in logical pixels. Fixed so the picture can be
-/// placed exactly in the space left over (see `VideoView::reserved_height`).
-const STATUS_BAR_HEIGHT: f32 = 28.0;
 /// How long the settings sheet takes to slide in or out.
 const SHEET_SLIDE_DURATION: Duration = Duration::from_millis(200);
 /// How dark the backdrop behind the open settings sheet is (0 clear, 1 black).
@@ -42,10 +43,16 @@ fn title_bar_controls() -> Div {
 }
 
 impl PlayerView {
-    /// Height the title bar and status bar take from the window right now.
+    /// Height the title bar and status bar take from the window right now. On iPad the status
+    /// bar also covers the safe area below it (the home indicator), so nothing in it sits
+    /// under the indicator.
     pub(super) fn reserved_height(&self, window: &Window) -> f32 {
         let title = if window.is_fullscreen() { 0.0 } else { f32::from(TITLE_BAR_HEIGHT) };
-        let status = if self.settings.show_status_bar { STATUS_BAR_HEIGHT } else { 0.0 };
+        let status = if self.settings.show_status_bar {
+            STATUS_BAR_HEIGHT + f32::from(window.insets().safe_area.bottom)
+        } else {
+            0.0
+        };
         title + status
     }
 
@@ -84,6 +91,7 @@ impl PlayerView {
         let shown = slide.progress.clamp(0.0, 1.0);
         let content = self.settings_sheet_content(cx);
         let title_height = if window.is_fullscreen() { px(0.0) } else { TITLE_BAR_HEIGHT };
+        let safe_area = window.insets().safe_area;
         let theme = cx.theme();
         let backdrop = div()
             .absolute()
@@ -107,6 +115,11 @@ impl PlayerView {
             .border_color(theme.border)
             .shadow_xl()
             .occlude()
+            // Keep the sheet's content out of the iPad's rounded corners and home indicator;
+            // the insets are zero on the desktop.
+            .pt(safe_area.top)
+            .pb(safe_area.bottom)
+            .pl(safe_area.left)
             .child(Self::settings_sheet_header(cx))
             .child(div().flex_1().min_h_0().px_4().pb_4().child(content));
         let layer = div()
@@ -122,9 +135,8 @@ impl PlayerView {
 
     /// "Settings" and a close button along the top of the sheet.
     fn settings_sheet_header(cx: &mut Context<Self>) -> impl IntoElement {
-        let close_button = Button::new("settings-close")
-            .ghost()
-            .small()
+        let close_button = Button::new("settings-close").ghost().with_size(CONTROL_SIZE);
+        let close_button = touch_target(close_button, TOUCH_TARGET)
             .icon(IconName::Close)
             .tooltip("Close (Esc)")
             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
@@ -138,6 +150,7 @@ impl PlayerView {
             .pl_4()
             .pr_3()
             .py_2()
+            .mt(px(SHEET_HEADER_TOP_PADDING))
             .font_weight(FontWeight::SEMIBOLD)
             .child("Settings")
             .child(close_button)
@@ -259,18 +272,29 @@ impl PlayerView {
     }
 
     /// The status bar: device and mode on the left, warnings in the middle, picture and
-    /// audio state on the right. `None` while hidden.
-    pub(super) fn status_bar(&self, report: &SignalReport, cx: &App) -> Option<AnyElement> {
+    /// audio state on the right. `None` while hidden. Larger text on iPad.
+    pub(super) fn status_bar(
+        &self,
+        report: &SignalReport,
+        window: &Window,
+        cx: &App,
+    ) -> Option<AnyElement> {
         if !self.settings.show_status_bar {
             return None;
         }
         let theme = cx.theme();
         let picture = report.describe().into_iter().next().unwrap_or_default();
-        let mut bar = StatusBar::new()
-            .h(px(STATUS_BAR_HEIGHT))
+        // On iPad the bar grows by the bottom safe area and its text is centred in the whole
+        // bar, which keeps it well clear of the thin home indicator at the very bottom.
+        let safe_area = window.insets().safe_area;
+        let bar = StatusBar::new()
+            .h(px(STATUS_BAR_HEIGHT) + safe_area.bottom)
+            .pl(safe_area.left + px(STATUS_BAR_SIDE_PADDING))
+            .pr(safe_area.right + px(STATUS_BAR_SIDE_PADDING))
             .bg(theme.title_bar)
-            .border_color(theme.title_bar_border)
-            .text_xs()
+            .border_color(theme.title_bar_border);
+        let bar = if IS_TOUCH_FIRST { bar.text_sm() } else { bar.text_xs() };
+        let mut bar = bar
             .text_color(theme.muted_foreground)
             .left(div().child(SharedString::from(self.device_summary())))
             .right(div().child(SharedString::from(picture)))

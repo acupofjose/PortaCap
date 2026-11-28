@@ -51,7 +51,10 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\bundle.ps1
 It is unsigned unless you give it a code signing certificate (see the script's help,
 `Get-Help .\packaging\windows\bundle.ps1 -Detailed`). The app icon is
 `packaging\windows\portacap.ico`, made from the Mac icon by
-`packaging\windows\make-icon.ps1`; run that again after the artwork changes.
+`packaging\windows\make-icon.ps1`; run that again after the artwork changes. The Mac and
+iPad icons both come from `swift tools/icon/make-icon.swift`, which writes
+`packaging/macos/PortaCap.icns` and `packaging/ios/Assets.xcassets/AppIcon.appiconset/AppIcon.png`
+(square and opaque: iPadOS rounds the corners, and the App Store refuses icons with transparency).
 
 macOS asks for **camera** and **microphone** access on first launch: that is how macOS lets
 apps read capture devices. To see the prompt again:

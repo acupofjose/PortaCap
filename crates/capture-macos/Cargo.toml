@@ -1,6 +1,6 @@
 [package]
 name = "capture-macos"
-description = "AVFoundation capture for PortaCap: device discovery, hot-plug, format query, capture sessions and the synthetic test source, and the HID transport for signal-probe."
+description = "AVFoundation capture for PortaCap on macOS and iPadOS: device discovery, hot-plug, format query, capture sessions and the synthetic test source, and the HID transport for signal-probe."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,18 +10,25 @@ publish.workspace = true
 [dependencies]
 capture-core.workspace = true
 fake-capture.workspace = true
-signal-probe.workspace = true
 tracing.workspace = true
 
-# Everything Apple-specific only exists on macOS. On other systems this crate
+# Everything Apple-specific only exists on macOS and iPadOS. On other systems this crate
 # compiles to nothing, which keeps `cargo check --workspace` usable anywhere.
-[target.'cfg(target_os = "macos")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2.workspace = true
 block2.workspace = true
 dispatch2.workspace = true
 objc2-foundation = { workspace = true, features = ["block2"] }
 objc2-av-foundation = { workspace = true, features = ["block2", "dispatch2", "objc2-core-media"] }
 objc2-core-media.workspace = true
+
+# IOKit (USB link speed, the HID transport for `signal-probe`) is macOS only.
+[target.'cfg(target_os = "macos")'.dependencies]
+signal-probe.workspace = true
+
+# The display is kept awake through UIKit's idle timer on iPadOS.
+[target.'cfg(target_os = "ios")'.dependencies]
+objc2-ui-kit = { workspace = true, features = ["UIApplication", "UIResponder"] }
 
 [lints]
 workspace = true

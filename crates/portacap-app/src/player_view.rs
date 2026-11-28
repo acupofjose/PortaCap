@@ -18,7 +18,7 @@ use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Entity, FocusHandle, IntoElement, MouseButton,
-    MouseMoveEvent, MouseUpEvent, Render, Subscription, Window, div, prelude::*,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render, Subscription, Window, div, prelude::*,
 };
 
 use gpui_kit::component::{
@@ -34,9 +34,11 @@ use crate::nvidia_setup::NvidiaSetup;
 use crate::overlays;
 use crate::settings::{self, Settings, WindowSize};
 use crate::settings_sheet::SettingsSheet;
+use crate::touch_layout;
 use crate::video_view::VideoView;
 
 mod chrome;
+mod edge_swipe;
 mod input_timing;
 mod nvidia_actions;
 mod panel_actions;
@@ -119,6 +121,8 @@ pub struct PlayerView {
     /// When the mouse last moved over the window, for hiding the pointer in full screen
     /// and the settings button everywhere.
     last_mouse_move: Instant,
+    /// A touch pan that may be a swipe from the left edge (`edge_swipe.rs`).
+    edge_pan: edge_swipe::EdgePan,
     /// When the window last became the one in use; the pointer's hide delay starts over then.
     window_activated_at: Instant,
     /// When this view was created, for showing the settings button at launch.
@@ -241,6 +245,7 @@ impl PlayerView {
             audio_input_names: Vec::new(),
             needs_audio_input_refresh: false,
             last_mouse_move: Instant::now(),
+            edge_pan: edge_swipe::EdgePan::default(),
             window_activated_at: Instant::now(),
             launched_at: Instant::now(),
             stats_log_interval: telemetry::stats_log_interval_from_env(),
@@ -560,7 +565,7 @@ impl PlayerView {
             for line in self.stats_lines(cx) {
                 tracing::info!(target: "smoke", "{line}");
             }
-            cx.quit();
+            quit_after_smoke_test(cx);
             return;
         }
         let presence = self.signal_report().presence;
@@ -569,6 +574,20 @@ impl PlayerView {
         self.log_telemetry();
         cx.notify();
     }
+}
+
+/// Ends a `PORTACAP_SMOKE` run.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+fn quit_after_smoke_test(cx: &mut App) {
+    cx.quit();
+}
+
+/// Ends a `PORTACAP_SMOKE` run. UIKit apps cannot quit themselves (GPUI only logs a warning),
+/// so the process exits. Only reached with the environment variable set, which an App Store
+/// install never has.
+#[cfg(target_os = "ios")]
+fn quit_after_smoke_test(_cx: &mut App) {
+    std::process::exit(0);
 }
 
 // ----- actions ------------------------------------------------------------
@@ -919,7 +938,7 @@ impl Render for PlayerView {
         let toast = self.status.as_ref().map(|(text, _)| overlays::status_toast(text));
         let settings_button = self.settings_button(window, cx);
         let title_bar = self.title_bar(window, cx);
-        let status_bar = self.status_bar(&report, cx);
+        let status_bar = self.status_bar(&report, window, cx);
         self.update_pointer_hiding(window, is_dialog_open);
 
         // Overlays sit on the picture area only, never on the title bar or status bar.
@@ -975,6 +994,17 @@ impl Render for PlayerView {
                     cx.notify();
                 }),
             )
+            // A tap on a touch screen moves no pointer, so a press also counts as activity:
+            // it brings back the settings button that hides while nothing happens.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    this.last_mouse_move = Instant::now();
+                    cx.notify();
+                }),
+            )
+            .on_back_gesture(cx.listener(Self::open_settings_on_edge_swipe))
+            .on_scroll(cx.listener(Self::follow_edge_pan))
             .relative()
             .size_full()
             .flex()
@@ -1041,7 +1071,8 @@ impl PlayerView {
         }
         let button = Button::new("open-settings")
             .ghost()
-            .small()
+            .with_size(touch_layout::CONTROL_SIZE)
+            .map(|button| touch_layout::touch_target(button, touch_layout::TOUCH_TARGET))
             .icon(IconName::Settings)
             .label("Settings")
             .tooltip(",")

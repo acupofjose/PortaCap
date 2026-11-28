@@ -854,6 +854,7 @@ dependencies = [
  "objc2-av-foundation",
  "objc2-core-media",
  "objc2-foundation 0.3.2",
+ "objc2-ui-kit",
  "signal-probe",
  "tracing",
 ]
@@ -5740,6 +5741,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "gpui-pre",
+ "gpui-pre-ios",
  "nvidia-frame-generation",
  "objc2-core-foundation",
  "objc2-core-video",

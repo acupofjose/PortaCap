@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/header.png" alt="PortaCap: Media Capture on Mac" width="100%">
+  <img src="docs/header.png" alt="PortaCap: Media Capture on Windows, Mac and iPad" width="100%">
 </p>
 
 PortaCap lets you play your game console on your Mac. Plug in a USB HDMI capture device,

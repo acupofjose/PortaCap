@@ -50,8 +50,8 @@ impl InBetweenPictures {
         }
     }
 
-    /// Takes in-between pictures from `maker`.
-    #[cfg(test)]
+    /// Takes in-between pictures from `maker`. Only the Windows tests use it.
+    #[cfg(all(test, target_os = "windows"))]
     pub fn with_maker(maker: MakerThread<CapturedFrame>) -> Self {
         Self { maker: Some(maker), ..Self::default() }
     }

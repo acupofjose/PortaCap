@@ -49,6 +49,8 @@ gpui = { package = "gpui-pre", version = "=0.3.14" }
 # Styled components (buttons, select, slider, sheet...). It pins the gpui-pre version above;
 # update both together. See docs/DECISIONS.md (D-014).
 gpui-kit = "0.11.0"
+# GPUI's UIKit platform for the iPad app, the same snapshot as gpui-pre (D-020).
+gpui-ios = { package = "gpui-pre-ios", version = "=0.3.14" }
 # gpui-pre's `surface()` takes `CFRetained<objc2_core_video::CVPixelBuffer>`.
 # These versions must match the ones gpui-pre itself depends on.
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
@@ -62,6 +64,8 @@ dispatch2 = "0.3"
 objc2-foundation = "0.3"
 objc2-av-foundation = "0.3"
 objc2-core-media = "0.3"
+# iPadOS only: the idle timer and, in the app, the GPUI platform for UIKit.
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std"] }
 
 # Audio. See docs/DECISIONS.md (D-003).
 cpal = "0.15.3"

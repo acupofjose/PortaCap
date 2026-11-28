@@ -33,12 +33,14 @@ use crate::help_text;
 use crate::nvidia_setup::NvidiaSetupView;
 use crate::platform;
 use crate::player_view::PlayerView;
+use crate::touch_layout::{
+    CONTROL_SIZE, IS_TOUCH_FIRST, SECONDARY_CONTROL_SIZE, SECONDARY_TOUCH_TARGET, TAB_SIZE,
+    TOUCH_TARGET, touch_target,
+};
 use mode_selects::ModeSelects;
 
 /// Frame-rate ceilings offered in the panel. 120 suits high-refresh displays.
 pub const REFRESH_CHOICES_HZ: [f64; 2] = [60.0, 120.0];
-/// Width of the sheet. Wide enough for the row of scaling modes and for long device names.
-pub const SHEET_WIDTH: f32 = 440.0;
 /// Volume change per click of the − / + buttons (0–1 scale).
 const VOLUME_STEP: f32 = 0.05;
 /// Audio delay change per click of the − / + buttons, in milliseconds.
@@ -242,7 +244,8 @@ impl Render for SettingsSheet {
         let data = player.read(cx).panel_data(cx);
         let tab_bar = TabBar::new("settings-tabs")
             .underline()
-            .children(SettingsTab::ALL.iter().map(|tab| Tab::new().label(tab.label())))
+            .with_size(TAB_SIZE)
+            .children(SettingsTab::ALL.iter().map(|tab| touch_tab(Tab::new().label(tab.label()))))
             .selected_index(self.tab.index())
             .on_click(cx.listener(|sheet, index: &usize, _, cx| sheet.select_tab(*index, cx)));
         let video = (self.tab == SettingsTab::Video).then(|| self.video_tab(&data, window, cx));
@@ -485,10 +488,11 @@ fn device_section(data: &PanelData, player: &WeakEntity<PlayerView>) -> AnyEleme
     }
     let refresh = Button::new("settings-refresh")
         .outline()
-        .xsmall()
+        .with_size(SECONDARY_CONTROL_SIZE)
         .icon(IconName::RefreshCw)
         .label("Look again")
         .on_click(dispatch(PanelAction::RefreshDevices, player));
+    let refresh = touch_target(refresh, SECONDARY_TOUCH_TARGET);
     rows.push(div().pt_1().child(refresh).into_any_element());
     section("Capture device", rows)
 }
@@ -616,6 +620,13 @@ fn shortcut_line(keys: &str, meaning: &str, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
+/// On a touch screen the tabs share the sheet's width, so each is a wide target; on the desktop
+/// they keep the width of their labels.
+fn touch_tab(tab: Tab) -> Tab {
+    let tab = touch_target(tab, TOUCH_TARGET);
+    if IS_TOUCH_FIRST { tab.flex_1() } else { tab }
+}
+
 /// Buttons side by side, wrapping onto more lines when they do not fit.
 fn button_row(buttons: Vec<AnyElement>) -> AnyElement {
     div().flex().flex_wrap().gap_2().children(buttons).into_any_element()
@@ -623,9 +634,10 @@ fn button_row(buttons: Vec<AnyElement>) -> AnyElement {
 
 /// A button that does what the menu item for `action` does.
 fn action_button(id: &'static str, label: &'static str, action: Box<dyn Action>) -> AnyElement {
-    let button = Button::new(id).outline().small().label(label).on_click(
+    let button = Button::new(id).outline().with_size(CONTROL_SIZE).label(label).on_click(
         move |_: &ClickEvent, window, cx| window.dispatch_action(action.boxed_clone(), cx),
     );
+    let button = touch_target(button, TOUCH_TARGET);
     #[cfg(test)]
     let button = button.debug_selector(move || id.to_string());
     button.into_any_element()
@@ -639,9 +651,8 @@ fn list_row(
     action: PanelAction,
     player: &WeakEntity<PlayerView>,
 ) -> AnyElement {
-    Button::new(id)
-        .ghost()
-        .small()
+    let button = Button::new(id).ghost().with_size(CONTROL_SIZE);
+    touch_target(button, TOUCH_TARGET)
         .w_full()
         .label(SharedString::from(label.to_string()))
         .selected(is_selected)
@@ -673,6 +684,7 @@ fn segmented(
         .map(|(index, choice)| {
             let button =
                 Button::new((id, index)).label(choice.label.clone()).selected(choice.is_selected);
+            let button = touch_target(button, TOUCH_TARGET);
             // A filled button marks the current choice; the others stay outlined.
             if choice.is_selected { button.primary() } else { button.outline() }
         })
@@ -680,7 +692,7 @@ fn segmented(
     let actions: Vec<PanelAction> = choices.into_iter().map(|choice| choice.action).collect();
     let player = player.clone();
     ButtonGroup::new(id)
-        .small()
+        .with_size(CONTROL_SIZE)
         .children(buttons)
         .on_click(move |clicked: &Vec<usize>, _, cx| {
             let Some(action) = clicked.first().and_then(|index| actions.get(*index)) else {
@@ -700,6 +712,7 @@ fn switch(
 ) -> AnyElement {
     let player = player.clone();
     Switch::new(id)
+        .with_size(CONTROL_SIZE)
         .checked(is_on)
         .on_click(move |_: &bool, _, cx| apply(&player, action.clone(), cx))
         .into_any_element()
@@ -720,7 +733,8 @@ fn stepper(
         .child(
             Button::new((id, 0_usize))
                 .outline()
-                .xsmall()
+                .with_size(SECONDARY_CONTROL_SIZE)
+                .map(|button| touch_target(button, SECONDARY_TOUCH_TARGET))
                 .icon(IconName::Minus)
                 .on_click(dispatch(decrease, player)),
         )
@@ -728,7 +742,8 @@ fn stepper(
         .child(
             Button::new((id, 1_usize))
                 .outline()
-                .xsmall()
+                .with_size(SECONDARY_CONTROL_SIZE)
+                .map(|button| touch_target(button, SECONDARY_TOUCH_TARGET))
                 .icon(IconName::Plus)
                 .on_click(dispatch(increase, player)),
         )
