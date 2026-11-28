@@ -43,8 +43,14 @@ app_dir="$output_dir/PortaCap.app"
 rm -rf "$app_dir"
 mkdir -p "$app_dir"
 cp "$binary_path" "$app_dir/portacap"
-sed -e "s/__VERSION__/$version/" -e "s/__BUILD__/$build_number/" \
+# Info.plist names Xcode build settings (PortaCap.xcodeproj); fill them in by hand here.
+sed -e "s/\$(MARKETING_VERSION)/$version/" -e "s/\$(CURRENT_PROJECT_VERSION)/$build_number/" \
+    -e "s/\$(EXECUTABLE_NAME)/portacap/" \
+    -e "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/com.acupofjose.portacap/" \
     "$script_dir/Info.plist" > "$app_dir/Info.plist"
+# iPad only: iPhones do not offer external cameras to apps (D-020). Xcode sets this from
+# TARGETED_DEVICE_FAMILY.
+plutil -insert UIDeviceFamily -json '[2]' "$app_dir/Info.plist"
 plutil -lint "$app_dir/Info.plist"
 
 codesign --force --sign - --timestamp=none "$app_dir"

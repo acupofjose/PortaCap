@@ -136,8 +136,45 @@ fn main() {
 }
 
 /// Logs to standard output. Set `RUST_LOG=debug` for more detail.
+#[cfg(not(target_os = "ios"))]
 fn init_logging() {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    tracing_subscriber::fmt().with_env_filter(filter).with_target(false).init();
+    tracing_subscriber::fmt().with_env_filter(log_filter()).with_target(false).init();
+}
+
+/// Logs to standard output and to `Library/Logs/portacap.log` in the app's container,
+/// started afresh at each launch. The iPad's only USB-C port holds the capture stick while
+/// testing, so no console is attached; the file is fetched afterwards with
+/// `xcrun devicectl device copy from` (see `docs/IPAD.md`).
+#[cfg(target_os = "ios")]
+fn init_logging() {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+
+    let file_layer = open_log_file().map(|file| {
+        tracing_subscriber::fmt::layer()
+            .with_writer(std::sync::Mutex::new(file))
+            .with_ansi(false)
+            .with_target(false)
+    });
+    tracing_subscriber::registry()
+        .with(log_filter())
+        .with(tracing_subscriber::fmt::layer().with_target(false))
+        .with(file_layer)
+        .init();
+}
+
+/// The log file in the app's container, emptied. `None` if it cannot be created; the app
+/// then logs to standard output only.
+#[cfg(target_os = "ios")]
+fn open_log_file() -> Option<std::fs::File> {
+    let home = std::env::var_os("HOME")?;
+    let directory = std::path::PathBuf::from(home).join("Library").join("Logs");
+    std::fs::create_dir_all(&directory).ok()?;
+    std::fs::File::create(directory.join("portacap.log")).ok()
+}
+
+/// `RUST_LOG` if set, otherwise `info`.
+fn log_filter() -> tracing_subscriber::EnvFilter {
+    tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"))
 }
