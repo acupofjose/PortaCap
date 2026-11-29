@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-28, NVIDIA download from inside the app (Windows); iPad touch layout and icon.
+Last updated: 2026-11-28, one mode policy (D-023); NVIDIA download from inside the app (Windows); iPad touch layout and icon.
 
 ## How this code was written
 
@@ -308,6 +308,12 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   (`ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`) and `bundle-simulator.sh` runs `actool`
   itself. The Mac `.icns` came out byte-identical. Seen on the simulator's home screen;
   installed on the iPad.
+- 2026-11-28, **one mode policy** (D-023, step 1): `capture_core::mode_policy` decides the
+  mode and whether it is the saved one or automatic, and only an automatic session follows the
+  HDMI input. A saved mode the device does not offer now counts as automatic, so the input is
+  followed (before, it never was). `V` steps through the resolutions the select lists. Unit
+  tests (9 new, capture-core), the app tests, clippy and fmt pass. **Not checked on
+  hardware:** following the input under a saved mode the device lost, and `V` on the stick.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.

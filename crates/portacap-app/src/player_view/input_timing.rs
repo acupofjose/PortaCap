@@ -9,7 +9,7 @@
 use std::time::{Duration, Instant};
 
 use capture_core::{
-    InputResolutionFollower, NegotiationPreferences, SignalPresence, VendorTiming, choose_mode,
+    InputResolutionFollower, ModeDecision, SignalPresence, VendorTiming, mode_for_new_input,
 };
 use gpui::Context;
 
@@ -176,22 +176,18 @@ impl PlayerView {
     }
 
     /// Restarts the capture when the input has settled on a resolution that automatic mode
-    /// would capture differently. A mode picked by hand stays.
+    /// would capture differently. A saved mode stays (the mode policy decides, D-023).
     fn follow_input_resolution(&mut self, timing: Option<VendorTiming>, cx: &mut Context<Self>) {
         let Some((width, height)) = self.input_timing.observe_resolution(timing) else { return };
         let Some(active) = self.active.as_ref() else { return };
-        let preferences = NegotiationPreferences {
-            input_resolution: Some((width, height)),
-            ..self.settings.negotiation_preferences(&active.device.model_id)
-        };
-        let is_picked_by_hand = preferences.saved_mode.is_some();
-        let choice = choose_mode(&active.modes, &preferences);
-        if is_picked_by_hand || choice.as_ref() == Some(&active.choice) {
+        let preferences = self.settings.negotiation_preferences(&active.device.model_id);
+        let current = ModeDecision { choice: active.choice.clone(), source: active.choice_source };
+        if mode_for_new_input(&active.modes, &preferences, &current, (width, height)).is_none() {
             return;
         }
         let device = active.device.clone();
         self.show_status(&format!("Input is {width}×{height}: changing video mode"));
-        self.start_device(device, None, cx);
+        self.start_device(device, cx);
     }
 }
 

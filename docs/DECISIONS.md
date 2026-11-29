@@ -494,3 +494,34 @@ Step four, the rest (2026-11-27):
 - **Packaging:** `packaging/ios/bundle-simulator.sh` builds an ad-hoc-signed bundle for the
   simulator. The `runtime-shaders` feature compiles GPUI's shaders at launch, for Macs without
   Xcode's Metal Toolchain; release builds must not use it.
+
+## D-023 — One mode policy, then one settings truth, then a player state behind effects
+
+An architecture review (2026-11-28) found the player's logic spread across `PlayerView` and
+five `impl PlayerView` files, with real bugs where the pieces meet. The owner chose to deepen
+it in three steps, each its own change, from the bottom up:
+
+1. **Mode policy** (`capture_core::mode_policy`, done 2026-11-28). One call,
+   `decide_mode(modes, preferences, input_resolution)`, returns the mode and its **choice
+   source**: `Saved` (the saved mode, which the device offers) or `Automatic`. Only an
+   automatic session follows the HDMI input (`mode_for_new_input`). Before, five places built
+   the choice and three of them worked out "picked by hand?" from the settings alone.
+   - **A saved mode the device does not offer gives an automatic choice** (owner's choice),
+     and the saved mode stays in the settings, so the lock returns when the device offers it
+     again. Before, negotiation ignored it but input following still treated the session as
+     hand-picked, so it never followed the input, against D-009.
+   - **No override source.** A picked mode was passed past negotiation as an override, but
+     every pick is saved first, so the policy finds it as the saved mode. Removed.
+   - **`V` steps through the resolutions the selects list** and locks like a pick (D-019),
+     instead of stepping through the raw mode list.
+2. **Settings as the only truth** (next). Typed setters keep the limits; changes are pushed
+   one way to the video view and audio and saved by the tick at most every 500 ms and on
+   close. The scaling mode stays a label in the file. Nothing copies values back.
+3. **Player state** (after that). A module with no GPUI and no platform types takes every
+   input as a command, with the current time passed in, and returns effects (start, stop,
+   restart audio, read the HDMI input, save, status). `PlayerView` runs the effects and draws.
+   Every finished background job carries the id of the session it belongs to, so a stale
+   result is thrown away off the UI thread. Keys and the settings sheet send the same commands.
+
+**Why this order:** the player state uses the mode policy and the settings. Making those deep
+first means it calls them instead of absorbing their rules.

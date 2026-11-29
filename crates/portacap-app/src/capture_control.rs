@@ -7,8 +7,8 @@ use crate::platform::{CaptureRequest, CaptureSinks, RunningCapture, StartReport}
 use audio_core::{AudioQuirk, find_matching_audio_device};
 use audio_passthrough::{AudioPassthrough, AudioSource, PassthroughControl};
 use capture_core::{
-    CaptureDevice, ModeChoice, NegotiationPreferences, UsbSpeed, VendorTiming, VideoMode,
-    choose_mode, looks_like_usb2_link,
+    CaptureDevice, ChoiceSource, ModeChoice, NegotiationPreferences, UsbSpeed, VendorTiming,
+    VideoMode, decide_mode, looks_like_usb2_link,
 };
 use fake_capture::Scenario;
 
@@ -26,6 +26,8 @@ pub struct ActiveCapture {
     pub modes: Vec<VideoMode>,
     /// What we asked for.
     pub choice: ModeChoice,
+    /// Why that mode: the saved one, or automatic.
+    pub choice_source: ChoiceSource,
     /// What it did.
     pub report: StartReport,
     /// USB link speed read from the system, when the device is a USB one we can find.
@@ -61,9 +63,7 @@ pub struct AudioState {
 pub struct StartPlan {
     /// Device to start.
     pub device: CaptureDevice,
-    /// A mode the user picked just now; otherwise negotiation decides.
-    pub mode_override: Option<ModeChoice>,
-    /// Negotiation preferences from settings.
+    /// Negotiation preferences from settings; the mode policy adds the input resolution.
     pub preferences: NegotiationPreferences,
     /// The input resolution last read from this device, used if reading it now fails.
     pub known_input_resolution: Option<(u32, u32)>,
@@ -102,11 +102,9 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
     };
     let input_resolution =
         input_timing.map(|timing| (timing.width, timing.height)).or(plan.known_input_resolution);
-    let preferences = NegotiationPreferences { input_resolution, ..plan.preferences };
-    let choice = plan
-        .mode_override
-        .or_else(|| choose_mode(&modes, &preferences))
+    let decision = decide_mode(&modes, &plan.preferences, input_resolution)
         .ok_or_else(|| format!("{} offers no usable video mode", plan.device.name))?;
+    let choice = decision.choice;
 
     let (capture, report) = match plan.fake_scenario {
         Some(scenario) => platform::start_fake_capture(scenario, &choice, plan.sinks),
@@ -134,6 +132,7 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
         device: plan.device,
         modes,
         choice,
+        choice_source: decision.source,
         report,
         input_timing,
         input_resolution,

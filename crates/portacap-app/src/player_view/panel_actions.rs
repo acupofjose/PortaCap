@@ -6,7 +6,9 @@
 
 use std::path::PathBuf;
 
-use capture_core::{ModeChange, ModeChoice, ModeOptions, apply_mode_change, mode_summary};
+use capture_core::{
+    ChoiceSource, ModeChange, ModeChoice, ModeOptions, apply_mode_change, mode_summary,
+};
 use gpui::{App, Context, PathPromptOptions};
 
 use super::PlayerView;
@@ -42,9 +44,9 @@ impl PlayerView {
             mode_options: active
                 .and_then(|active| ModeOptions::for_choice(&active.modes, &active.choice)),
             is_starting: self.is_starting,
-            has_saved_mode: active.is_some_and(|active| {
-                self.settings.saved_modes.contains_key(&active.device.model_id)
-            }),
+            // A saved mode the device does not offer leaves the mode automatic (D-023).
+            has_saved_mode: active
+                .is_some_and(|active| active.choice_source == ChoiceSource::Saved),
             audio_inputs,
             active_audio_input: active.and_then(|active| active.audio.input_name.clone()),
             is_audio_input_pinned: active.is_some_and(|active| {
@@ -128,31 +130,16 @@ impl PlayerView {
         };
         self.show_status(&format!("Switching to {}", device.name));
         self.remember_preferred_device(&device);
-        self.start_device(device, None, cx);
-    }
-
-    /// Locks the mode at `index` of the active device's list, at its fastest rate.
-    pub(super) fn select_mode(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(mode) = self.active.as_ref().and_then(|active| active.modes.get(index)) else {
-            return;
-        };
-        // Use the fastest rate of that mode; the user can tell from the stats.
-        let Some(frame_rate) =
-            mode.frame_rate_ranges.iter().copied().max_by(|a, b| a.max_fps.total_cmp(&b.max_fps))
-        else {
-            return;
-        };
-        let choice = ModeChoice { mode: mode.clone(), frame_rate };
-        self.lock_mode(choice, cx);
+        self.start_device(device, cx);
     }
 
     /// Locks the mode that differs from the one in use by `change`.
-    fn change_mode(&mut self, change: ModeChange, cx: &mut Context<Self>) {
+    pub(super) fn change_mode(&mut self, change: ModeChange, cx: &mut Context<Self>) {
         let Some(active) = self.active.as_ref() else { return };
         let Some(choice) = apply_mode_change(&active.modes, &active.choice, change) else {
             return;
         };
-        self.lock_mode(choice, cx);
+        self.lock_mode(&choice, cx);
     }
 
     /// Turns automatic selection off without changing the picture: locks the mode in use.
@@ -160,17 +147,17 @@ impl PlayerView {
         let Some(choice) = self.active.as_ref().map(|active| active.choice.clone()) else {
             return;
         };
-        self.lock_mode(choice, cx);
+        self.lock_mode(&choice, cx);
     }
 
     /// Remembers `choice` for this device model and captures in it, restarting only if it is
     /// not the mode already in use.
-    fn lock_mode(&mut self, choice: ModeChoice, cx: &mut Context<Self>) {
+    fn lock_mode(&mut self, choice: &ModeChoice, cx: &mut Context<Self>) {
         let Some(active) = self.active.as_ref() else { return };
         if self.is_starting {
             return;
         }
-        let is_in_use = active.choice == choice;
+        let is_in_use = active.choice == *choice;
         self.settings.saved_modes.insert(
             active.device.model_id.clone(),
             SavedModeSetting {
@@ -182,8 +169,14 @@ impl PlayerView {
         );
         self.settings.save();
         self.show_status(&format!("Mode: {}", mode_summary(&choice.mode, choice.requested_fps())));
-        if !is_in_use {
-            self.restart_active(Some(choice), cx);
+        // The saved mode is in the settings now, so the mode policy picks it on a restart. The
+        // mode already in use needs none, but it is now the saved one, not an automatic choice.
+        if is_in_use {
+            if let Some(active) = self.active.as_mut() {
+                active.choice_source = ChoiceSource::Saved;
+            }
+        } else {
+            self.restart_active(cx);
         }
     }
 
@@ -196,7 +189,7 @@ impl PlayerView {
         self.settings.saved_modes.remove(&model_id);
         self.settings.save();
         self.show_status("Mode: automatic");
-        self.restart_active(None, cx);
+        self.restart_active(cx);
     }
 
     /// Uses `input_name` for audio, or goes back to matching by name when it is `None`.
@@ -300,12 +293,12 @@ impl PlayerView {
     }
 
     fn restart_active_if_automatic(&mut self, cx: &mut Context<Self>) {
-        let has_saved_mode = self
+        let is_automatic = self
             .active
             .as_ref()
-            .is_some_and(|active| self.settings.saved_modes.contains_key(&active.device.model_id));
-        if !has_saved_mode && !self.is_starting {
-            self.restart_active(None, cx);
+            .is_some_and(|active| active.choice_source == ChoiceSource::Automatic);
+        if is_automatic && !self.is_starting {
+            self.restart_active(cx);
         }
     }
 
@@ -528,9 +521,11 @@ pub(super) mod tests {
         assert_eq!(mode_options(&player, cx).resolution.height, 720);
         assert_eq!(saved_mode(&path).map(|saved| saved.height), Some(720));
 
-        // V steps from 720p to the next listed mode; Shift+V goes back to automatic.
+        // V steps from 720p to the next resolution the select lists, back round to 1080p, and
+        // keeps the codec; Shift+V goes back to automatic.
         press(&player, cx, "v");
-        assert_eq!(saved_mode(&path).map(|saved| saved.pixel_format), Some("dmb1".into()));
+        let saved = saved_mode(&path).expect("a saved mode");
+        assert_eq!((saved.height, saved.pixel_format.as_str()), (1080, "420f"));
         press(&player, cx, "shift-v");
         assert_eq!(saved_mode(&path), None, "back to automatic");
 

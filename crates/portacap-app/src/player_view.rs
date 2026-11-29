@@ -8,9 +8,9 @@ use crate::platform;
 use crate::platform::{CaptureSinks, CapturedFrame, HotplugWatcher};
 use audio_passthrough::PassthroughControl;
 use capture_core::{
-    CadenceSnapshot, CadenceTracker, CaptureDevice, FrameMailbox, ModeChoice, NegotiationOutcome,
-    NoPictureGate, PermissionStep, SignalPresence, SignalReport, delivery_shortfall,
-    device_to_start, monotonic_micros,
+    CadenceSnapshot, CadenceTracker, CaptureDevice, FrameMailbox, ModeChange, ModeOptions,
+    NegotiationOutcome, NoPictureGate, PermissionStep, SignalPresence, SignalReport,
+    delivery_shortfall, device_to_start, monotonic_micros,
 };
 use display_geometry::{AspectOverride, ScalingMode};
 use fake_capture::Scenario;
@@ -352,7 +352,7 @@ impl PlayerView {
             )
             .cloned();
             if let Some(device) = to_start {
-                self.start_device(device, None, cx);
+                self.start_device(device, cx);
             }
         }
         cx.notify();
@@ -363,12 +363,7 @@ impl PlayerView {
     /// Starts `device`, stopping whatever runs now. All blocking work runs
     /// in the background; the old session is torn down there first so two
     /// sessions never fight over one device.
-    fn start_device(
-        &mut self,
-        device: CaptureDevice,
-        mode_override: Option<ModeChoice>,
-        cx: &mut Context<Self>,
-    ) {
+    fn start_device(&mut self, device: CaptureDevice, cx: &mut Context<Self>) {
         let previous = self.active.take();
         self.is_starting = true;
         self.start_error = None;
@@ -381,7 +376,6 @@ impl PlayerView {
             known_input_resolution: self.input_timing.followed_resolution(is_same_device),
             remembered_audio_input: self.settings.audio_pairings.get(&device.name).cloned(),
             device,
-            mode_override,
             fake_scenario: self.fake_scenario,
             sinks: self.capture_sinks(),
             audio_control: self.audio_control.clone(),
@@ -463,9 +457,9 @@ impl PlayerView {
         self.reset_frame_state(cx);
     }
 
-    fn restart_active(&mut self, mode_override: Option<ModeChoice>, cx: &mut Context<Self>) {
+    fn restart_active(&mut self, cx: &mut Context<Self>) {
         if let Some(device) = self.active.as_ref().map(|active| active.device.clone()) {
-            self.start_device(device, mode_override, cx);
+            self.start_device(device, cx);
         }
     }
 
@@ -681,10 +675,11 @@ impl PlayerView {
         let device = self.devices[next_index].clone();
         self.show_status(&format!("Switching to {}", device.name));
         self.remember_preferred_device(&device);
-        self.start_device(device, None, cx);
+        self.start_device(device, cx);
     }
 
-    /// Steps to the next advertised mode and remembers it for this model.
+    /// Steps to the next resolution the mode selects offer and locks it, as picking it in the
+    /// settings sheet does (D-019).
     fn next_video_mode(
         &mut self,
         _: &actions::NextVideoMode,
@@ -692,11 +687,11 @@ impl PlayerView {
         cx: &mut Context<Self>,
     ) {
         let Some(active) = self.active.as_ref() else { return };
-        if active.modes.is_empty() {
+        let Some(options) = ModeOptions::for_choice(&active.modes, &active.choice) else {
             return;
-        }
-        let next_index = (active.choice.mode.index + 1) % active.modes.len();
-        self.select_mode(next_index, cx);
+        };
+        let Some(next) = options.next_resolution() else { return };
+        self.change_mode(ModeChange::Resolution(next), cx);
     }
 
     fn automatic_video_mode(
