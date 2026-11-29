@@ -12,7 +12,6 @@ use capture_core::{
     NegotiationOutcome, NoPictureGate, PermissionStep, SignalPresence, SignalReport,
     delivery_shortfall, device_to_start, monotonic_micros,
 };
-use display_geometry::{AspectOverride, ScalingMode};
 use fake_capture::Scenario;
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -32,7 +31,9 @@ use crate::capture_control::{self, ActiveCapture, AudioState, StartPlan};
 use crate::help_text;
 use crate::nvidia_setup::NvidiaSetup;
 use crate::overlays;
-use crate::settings::{self, Settings, WindowSize};
+use crate::settings::{
+    self, AV_OFFSET_STEP_MS, SAVE_INTERVAL, SaveSchedule, Settings, VOLUME_STEP, WindowSize,
+};
 use crate::settings_sheet::SettingsSheet;
 use crate::touch_layout;
 use crate::video_view::VideoView;
@@ -58,14 +59,6 @@ const CURSOR_HIDE_DELAY: Duration = Duration::from_secs(2);
 const SETTINGS_BUTTON_LAUNCH_DURATION: Duration = Duration::from_secs(10);
 /// How long a status toast stays up.
 const STATUS_DURATION: Duration = Duration::from_secs(2);
-/// Volume change per key press.
-const VOLUME_STEP: f32 = 0.05;
-/// A/V offset change per key press, and its limits.
-const AV_OFFSET_STEP_MS: i32 = 5;
-/// The negative end is -5 ms because a lower offset shrinks the audio buffer target to about
-/// 5 ms, which is below what the output callbacks need: the hardware test measured over 200
-/// underruns (audible dropouts) at -10 ms and none at -5 ms.
-const AV_OFFSET_RANGE_MS: std::ops::RangeInclusive<i32> = -5..=200;
 
 /// Things that happen off the UI thread and need the view's attention.
 #[derive(Clone, Copy)]
@@ -102,7 +95,8 @@ pub struct PlayerView {
     /// Mailbox lost-picture count when the current session started.
     lost_pictures_baseline: u64,
     status: Option<(String, Instant)>,
-    show_stats: bool,
+    /// When the settings file is written next.
+    settings_saves: SaveSchedule,
     /// Whether the settings sheet should be on screen.
     is_settings_open: bool,
     /// Audio inputs for the settings sheet, listed in the background. Listing them asks the
@@ -169,8 +163,8 @@ impl PlayerView {
             let mut video = VideoView::new(
                 frames.clone(),
                 Arc::clone(&cadence),
-                ScalingMode::from_label(&settings.scaling_mode).unwrap_or_default(),
-                AspectOverride::from_label(&settings.aspect_override).unwrap_or_default(),
+                settings.scaling_mode,
+                settings.aspect_override,
             );
             video.set_frame_generation(
                 settings.frame_generation,
@@ -189,11 +183,8 @@ impl PlayerView {
             .ok()
             .and_then(|seconds| seconds.parse::<u64>().ok())
             .map(|seconds| Instant::now() + Duration::from_secs(seconds));
-        let audio_control = PassthroughControl::new(
-            settings.volume,
-            settings.is_muted,
-            settings.av_offset_ms.clamp(*AV_OFFSET_RANGE_MS.start(), *AV_OFFSET_RANGE_MS.end()),
-        );
+        let audio_control =
+            PassthroughControl::new(settings.volume, settings.is_muted, settings.av_offset_ms);
 
         let hotplug_sender = background_events.clone();
         let hotplug = HotplugWatcher::start(move || {
@@ -212,8 +203,8 @@ impl PlayerView {
         });
 
         let mut view = Self {
-            show_stats: settings.show_stats,
             settings,
+            settings_saves: SaveSchedule::new(SAVE_INTERVAL),
             focus_handle,
             video_view,
             frames,
@@ -405,7 +396,7 @@ impl PlayerView {
     pub(super) fn remember_preferred_device(&mut self, device: &CaptureDevice) {
         self.settings.last_device_id = Some(device.unique_id.clone());
         self.settings.last_device_model_id = Some(device.model_id.clone());
-        self.settings.save();
+        self.settings_changed();
     }
 
     fn finish_start(&mut self, result: Result<ActiveCapture, String>, cx: &mut Context<Self>) {
@@ -527,15 +518,40 @@ impl PlayerView {
         self.status = Some((text.to_string(), Instant::now()));
     }
 
-    fn save_view_settings(&mut self, cx: &mut Context<Self>) {
-        let video = self.video_view.read(cx);
-        self.settings.scaling_mode = video.scaling_mode.label().to_string();
-        self.settings.aspect_override = video.aspect_override.label().to_string();
-        self.settings.volume = self.audio_control.volume();
-        self.settings.is_muted = self.audio_control.is_muted();
-        self.settings.av_offset_ms = self.audio_control.av_offset_ms();
-        self.settings.show_stats = self.show_stats;
+    /// Notes that the settings changed. They are written at once, or by the tick when the last
+    /// write was very recent (a held key or a fast run of clicks).
+    pub(super) fn settings_changed(&mut self) {
+        let now = Instant::now();
+        if self.settings_saves.changed(now) {
+            self.write_settings(now);
+        }
+    }
+
+    fn write_settings(&mut self, now: Instant) {
         self.settings.save();
+        self.settings_saves.saved(now);
+    }
+
+    /// Passes volume, mute and A/V offset from the settings on to the audio.
+    pub(super) fn push_audio_settings(&self) {
+        self.audio_control.set_volume(self.settings.volume);
+        self.audio_control.set_muted(self.settings.is_muted);
+        self.audio_control.set_av_offset_ms(self.settings.av_offset_ms);
+    }
+
+    /// Passes scaling and aspect from the settings on to the video view.
+    pub(super) fn push_picture_settings(&self, cx: &mut Context<Self>) {
+        let (scaling, aspect) = (self.settings.scaling_mode, self.settings.aspect_override);
+        self.video_view.update(cx, |video, cx| {
+            video.set_picture_fit(scaling, aspect);
+            cx.notify();
+        });
+    }
+
+    /// Shows or hides the stats overlay.
+    pub(super) fn toggle_stats_now(&mut self) {
+        self.settings.show_stats = !self.settings.show_stats;
+        self.settings_changed();
     }
 
     fn signal_report(&self) -> SignalReport {
@@ -555,6 +571,10 @@ impl PlayerView {
             self.status = None;
         }
         self.report_frame_generation_failure(cx);
+        let now = Instant::now();
+        if self.settings_saves.is_due(now) {
+            self.write_settings(now);
+        }
         if self.smoke_test_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             for line in self.stats_lines(cx) {
                 tracing::info!(target: "smoke", "{line}");
@@ -629,8 +649,7 @@ impl PlayerView {
     }
 
     fn toggle_stats(&mut self, _: &actions::ToggleStats, _: &mut Window, cx: &mut Context<Self>) {
-        self.show_stats = !self.show_stats;
-        self.save_view_settings(cx);
+        self.toggle_stats_now();
         cx.notify();
     }
 
@@ -645,23 +664,17 @@ impl PlayerView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mode = self.video_view.update(cx, |video, cx| {
-            video.scaling_mode = video.scaling_mode.next();
-            cx.notify();
-            video.scaling_mode
-        });
-        self.show_status(&format!("Scaling: {}", mode.label()));
-        self.save_view_settings(cx);
+        self.settings.scaling_mode = self.settings.scaling_mode.next();
+        self.push_picture_settings(cx);
+        self.show_status(&format!("Scaling: {}", self.settings.scaling_mode.label()));
+        self.settings_changed();
     }
 
     fn next_aspect(&mut self, _: &actions::NextAspect, _: &mut Window, cx: &mut Context<Self>) {
-        let aspect = self.video_view.update(cx, |video, cx| {
-            video.aspect_override = video.aspect_override.next();
-            cx.notify();
-            video.aspect_override
-        });
-        self.show_status(&format!("Aspect: {}", aspect.label()));
-        self.save_view_settings(cx);
+        self.settings.aspect_override = self.settings.aspect_override.next();
+        self.push_picture_settings(cx);
+        self.show_status(&format!("Aspect: {}", self.settings.aspect_override.label()));
+        self.settings_changed();
     }
 
     fn next_device(&mut self, _: &actions::NextDevice, _: &mut Window, cx: &mut Context<Self>) {
@@ -703,43 +716,39 @@ impl PlayerView {
         self.use_automatic_mode(cx);
     }
 
-    fn toggle_mute(&mut self, _: &actions::ToggleMute, _: &mut Window, cx: &mut Context<Self>) {
-        let is_muted = !self.audio_control.is_muted();
-        self.audio_control.set_muted(is_muted);
+    fn toggle_mute(&mut self, _: &actions::ToggleMute, _: &mut Window, _: &mut Context<Self>) {
+        let is_muted = self.toggle_mute_now();
         self.show_status(if is_muted { "Muted" } else { "Sound on" });
-        self.save_view_settings(cx);
     }
 
-    fn volume_up(&mut self, _: &actions::VolumeUp, _: &mut Window, cx: &mut Context<Self>) {
-        self.change_volume(VOLUME_STEP, cx);
+    fn volume_up(&mut self, _: &actions::VolumeUp, _: &mut Window, _: &mut Context<Self>) {
+        self.change_volume(VOLUME_STEP);
     }
 
-    fn volume_down(&mut self, _: &actions::VolumeDown, _: &mut Window, cx: &mut Context<Self>) {
-        self.change_volume(-VOLUME_STEP, cx);
+    fn volume_down(&mut self, _: &actions::VolumeDown, _: &mut Window, _: &mut Context<Self>) {
+        self.change_volume(-VOLUME_STEP);
     }
 
-    fn change_volume(&mut self, step: f32, cx: &mut Context<Self>) {
-        let volume = (self.audio_control.volume() + step).clamp(0.0, 1.0);
-        self.audio_control.set_volume(volume);
-        self.audio_control.set_muted(false);
+    pub(super) fn change_volume(&mut self, step: f32) {
+        let volume = self.settings.change_volume(step);
+        self.push_audio_settings();
         self.show_status(&format!("Volume {:.0} %", volume * 100.0));
-        self.save_view_settings(cx);
+        self.settings_changed();
     }
 
-    fn audio_later(&mut self, _: &actions::AudioLater, _: &mut Window, cx: &mut Context<Self>) {
-        self.change_av_offset(AV_OFFSET_STEP_MS, cx);
+    fn audio_later(&mut self, _: &actions::AudioLater, _: &mut Window, _: &mut Context<Self>) {
+        self.change_av_offset(AV_OFFSET_STEP_MS);
     }
 
-    fn audio_earlier(&mut self, _: &actions::AudioEarlier, _: &mut Window, cx: &mut Context<Self>) {
-        self.change_av_offset(-AV_OFFSET_STEP_MS, cx);
+    fn audio_earlier(&mut self, _: &actions::AudioEarlier, _: &mut Window, _: &mut Context<Self>) {
+        self.change_av_offset(-AV_OFFSET_STEP_MS);
     }
 
-    fn change_av_offset(&mut self, step_ms: i32, cx: &mut Context<Self>) {
-        let offset = (self.audio_control.av_offset_ms() + step_ms)
-            .clamp(*AV_OFFSET_RANGE_MS.start(), *AV_OFFSET_RANGE_MS.end());
-        self.audio_control.set_av_offset_ms(offset);
+    pub(super) fn change_av_offset(&mut self, step_ms: i32) {
+        let offset = self.settings.change_av_offset(step_ms);
+        self.push_audio_settings();
         self.show_status(&format!("Audio offset {offset:+} ms"));
-        self.save_view_settings(cx);
+        self.settings_changed();
     }
 
     /// Steps to the next audio input and remembers the pairing.
@@ -815,9 +824,9 @@ impl PlayerView {
             if audio.is_running { "on" } else { "off" },
             audio.buffered_ms,
             audio.underrun_count,
-            self.audio_control.volume() * 100.0,
-            if self.audio_control.is_muted() { " (muted)" } else { "" },
-            self.audio_control.av_offset_ms()
+            self.settings.volume * 100.0,
+            if self.settings.is_muted { " (muted)" } else { "" },
+            self.settings.av_offset_ms
         ));
         lines
     }

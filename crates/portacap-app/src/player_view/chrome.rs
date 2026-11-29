@@ -68,7 +68,7 @@ impl PlayerView {
     /// Shows or hides the status bar and remembers the choice.
     pub(super) fn toggle_status_bar_now(&mut self) {
         self.settings.show_status_bar = !self.settings.show_status_bar;
-        self.settings.save();
+        self.settings_changed();
     }
 
     /// The settings sheet: a panel sliding in from the left over the picture and status bar,
@@ -335,10 +335,10 @@ impl PlayerView {
             return "Audio: not playing".to_string();
         }
         let input = active.audio.input_name.as_deref().unwrap_or("automatic");
-        if self.audio_control.is_muted() {
+        if self.settings.is_muted {
             return format!("Audio: {input} · muted");
         }
-        format!("Audio: {input} · {:.0} %", self.audio_control.volume() * 100.0)
+        format!("Audio: {input} · {:.0} %", self.settings.volume * 100.0)
     }
 
     /// The most important problem worth a glance: a substituted mode, a slow USB link, a

@@ -14,7 +14,6 @@ use gpui::{App, Context, PathPromptOptions};
 use super::PlayerView;
 use crate::nvidia_setup::NvidiaSetupView;
 use crate::platform;
-use crate::settings::SavedModeSetting;
 use crate::settings_sheet::{DeviceRow, PanelAction, PanelData};
 
 impl PlayerView {
@@ -52,8 +51,8 @@ impl PlayerView {
             is_audio_input_pinned: active.is_some_and(|active| {
                 self.settings.audio_pairings.contains_key(&active.device.name)
             }),
-            scaling: video.scaling_mode,
-            aspect: video.aspect_override,
+            scaling: self.settings.scaling_mode,
+            aspect: self.settings.aspect_override,
             allow_compressed_modes: self.settings.allow_compressed_modes,
             refresh_ceiling_hz: self.settings.display_refresh_hz,
             frame_generation: self.settings.frame_generation,
@@ -63,10 +62,10 @@ impl PlayerView {
                 .as_ref()
                 .map(|folder| folder.display().to_string()),
             frame_generation_failure: video.frame_generation_failure().map(str::to_string),
-            volume_percent: (self.audio_control.volume() * 100.0).round() as u32,
-            is_muted: self.audio_control.is_muted(),
-            av_offset_ms: self.audio_control.av_offset_ms(),
-            show_stats: self.show_stats,
+            volume_percent: (self.settings.volume * 100.0).round() as u32,
+            is_muted: self.settings.is_muted,
+            av_offset_ms: self.settings.av_offset_ms,
+            show_stats: self.settings.show_stats,
             show_status_bar: self.settings.show_status_bar,
             details: self.detail_sections(),
             nvidia_setup: self.nvidia_setup_view(),
@@ -103,13 +102,12 @@ impl PlayerView {
             PanelAction::DownloadNvidiaRuntime => self.download_nvidia_runtime(cx),
             PanelAction::CancelNvidiaDownload => self.nvidia_setup.cancel(),
             PanelAction::UseDownloadedNvidiaRuntime => self.use_downloaded_nvidia_runtime(cx),
-            PanelAction::ToggleMute => self.toggle_mute_now(cx),
-            PanelAction::ChangeVolume(step) => self.change_volume(step.clamp(-1.0, 1.0), cx),
-            PanelAction::ChangeAvOffset(step_ms) => self.change_av_offset(step_ms, cx),
-            PanelAction::ToggleStats => {
-                self.show_stats = !self.show_stats;
-                self.save_view_settings(cx);
+            PanelAction::ToggleMute => {
+                self.toggle_mute_now();
             }
+            PanelAction::ChangeVolume(step) => self.change_volume(step),
+            PanelAction::ChangeAvOffset(step_ms) => self.change_av_offset(step_ms),
+            PanelAction::ToggleStats => self.toggle_stats_now(),
             PanelAction::ToggleStatusBar => self.toggle_status_bar_now(),
         }
         cx.notify();
@@ -158,16 +156,9 @@ impl PlayerView {
             return;
         }
         let is_in_use = active.choice == *choice;
-        self.settings.saved_modes.insert(
-            active.device.model_id.clone(),
-            SavedModeSetting {
-                width: choice.mode.width,
-                height: choice.mode.height,
-                pixel_format: choice.mode.pixel_format.as_text(),
-                fps: choice.requested_fps(),
-            },
-        );
-        self.settings.save();
+        let model_id = active.device.model_id.clone();
+        self.settings.lock_mode(&model_id, choice);
+        self.settings_changed();
         self.show_status(&format!("Mode: {}", mode_summary(&choice.mode, choice.requested_fps())));
         // The saved mode is in the settings now, so the mode policy picks it on a restart. The
         // mode already in use needs none, but it is now the saved one, not an automatic choice.
@@ -187,7 +178,7 @@ impl PlayerView {
             return;
         };
         self.settings.saved_modes.remove(&model_id);
-        self.settings.save();
+        self.settings_changed();
         self.show_status("Mode: automatic");
         self.restart_active(cx);
     }
@@ -206,31 +197,27 @@ impl PlayerView {
             self.settings.audio_pairings.remove(&active.device.name);
             self.show_status("Audio input: automatic");
         }
-        self.settings.save();
+        self.settings_changed();
         self.restart_audio(input_name, cx);
     }
 
     fn set_scaling(&mut self, mode: display_geometry::ScalingMode, cx: &mut Context<Self>) {
-        self.video_view.update(cx, |video, cx| {
-            video.scaling_mode = mode;
-            cx.notify();
-        });
-        self.save_view_settings(cx);
+        self.settings.scaling_mode = mode;
+        self.push_picture_settings(cx);
+        self.settings_changed();
     }
 
     fn set_aspect(&mut self, aspect: display_geometry::AspectOverride, cx: &mut Context<Self>) {
-        self.video_view.update(cx, |video, cx| {
-            video.aspect_override = aspect;
-            cx.notify();
-        });
-        self.save_view_settings(cx);
+        self.settings.aspect_override = aspect;
+        self.push_picture_settings(cx);
+        self.settings_changed();
     }
 
     /// Both negotiation settings only matter when a mode is chosen, so the
     /// active device restarts to apply them (a hand-picked mode still wins).
     fn toggle_compressed_modes(&mut self, cx: &mut Context<Self>) {
         self.settings.allow_compressed_modes = !self.settings.allow_compressed_modes;
-        self.settings.save();
+        self.settings_changed();
         self.restart_active_if_automatic(cx);
     }
 
@@ -239,13 +226,13 @@ impl PlayerView {
             return;
         }
         self.settings.display_refresh_hz = hz;
-        self.settings.save();
+        self.settings_changed();
         self.restart_active_if_automatic(cx);
     }
 
     fn toggle_frame_generation(&mut self, cx: &mut Context<Self>) {
         self.settings.frame_generation = !self.settings.frame_generation;
-        self.settings.save();
+        self.settings_changed();
         self.apply_frame_generation(cx);
     }
 
@@ -278,7 +265,7 @@ impl PlayerView {
 
     fn set_nvidia_folder(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
         self.settings.nvidia_runtime_folder = folder;
-        self.settings.save();
+        self.settings_changed();
         self.apply_frame_generation(cx);
     }
 
@@ -302,10 +289,12 @@ impl PlayerView {
         }
     }
 
-    fn toggle_mute_now(&mut self, cx: &mut Context<Self>) {
-        let is_muted = !self.audio_control.is_muted();
-        self.audio_control.set_muted(is_muted);
-        self.save_view_settings(cx);
+    /// Mutes or unmutes. Returns whether the sound is now muted.
+    pub(super) fn toggle_mute_now(&mut self) -> bool {
+        let is_muted = self.settings.toggle_mute();
+        self.push_audio_settings();
+        self.settings_changed();
+        is_muted
     }
 }
 
@@ -322,7 +311,9 @@ pub(super) mod tests {
 
     use super::*;
     use crate::settings::Settings;
+    use crate::settings::{SaveSchedule, SavedModeSetting};
     use crate::settings_sheet::SettingsTab;
+    use std::time::Duration;
 
     /// A player view inside gpui-kit's root view, as `main` opens it, so sheets can be shown.
     pub(in crate::player_view) struct TestPlayer {
@@ -357,6 +348,8 @@ pub(super) mod tests {
                 // redraw can take longer than the gap between frames, and then
                 // `run_until_parked` would never return (seen on Windows).
                 player.wake_video = futures::channel::mpsc::unbounded().0;
+                // Every change is written at once, so a test can read the file right after it.
+                player.settings_saves = SaveSchedule::new(Duration::ZERO);
                 player
             });
             view = Some(player.clone());
@@ -606,8 +599,8 @@ pub(super) mod tests {
 
         let text = std::fs::read_to_string(&path).expect("settings were written");
         let saved: Settings = serde_json::from_str(&text).expect("settings parse");
-        assert_eq!(saved.scaling_mode, "integer");
-        assert_eq!(saved.aspect_override, "4:3");
+        assert_eq!(saved.scaling_mode, ScalingMode::Integer);
+        assert_eq!(saved.aspect_override, AspectOverride::Standard);
         assert!((saved.display_refresh_hz - 60.0).abs() < f64::EPSILON);
         assert!(!saved.allow_compressed_modes);
         assert!((saved.volume - 0.25).abs() < 0.001);
@@ -766,7 +759,7 @@ pub(super) mod tests {
     fn stats_overlay_starts_top_right_and_its_drag_is_saved(cx: &mut TestAppContext) {
         use gpui::{Modifiers, MouseButton, point, px};
         let (player, path) = open_view(cx, "stats-drag");
-        update(&player, cx, |view, _, _| view.show_stats = true);
+        update(&player, cx, |view, _, _| view.settings.show_stats = true);
         let window_size = gpui::size(px(1280.0), px(720.0));
         VisualTestContext::from_window(player.window.into(), cx).simulate_resize(window_size);
         let mut visual = draw(&player, cx);

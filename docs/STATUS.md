@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-28, one mode policy (D-023); NVIDIA download from inside the app (Windows); iPad touch layout and icon.
+Last updated: 2026-11-28, one mode policy and settings as the only truth (D-023); NVIDIA download from inside the app (Windows); iPad touch layout and icon.
 
 ## How this code was written
 
@@ -314,6 +314,12 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   followed (before, it never was). `V` steps through the resolutions the select lists. Unit
   tests (9 new, capture-core), the app tests, clippy and fmt pass. **Not checked on
   hardware:** following the input under a saved mode the device lost, and `V` on the stick.
+- 2026-11-28, **settings as the only truth** (D-023, step 2): the player no longer keeps its
+  own copies of volume, mute, A/V offset, scaling, aspect and the stats switch, and writes the
+  settings file at most every 500 ms while changes keep coming (once at close). A hand-edited
+  A/V offset outside −5…200 ms is clamped on load. Unit tests (5 new), the app tests, clippy
+  and fmt pass. **Not checked by hand:** holding the volume key, then quitting, keeps the
+  last volume.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.

@@ -41,10 +41,7 @@ use mode_selects::ModeSelects;
 
 /// Frame-rate ceilings offered in the panel. 120 suits high-refresh displays.
 pub const REFRESH_CHOICES_HZ: [f64; 2] = [60.0, 120.0];
-/// Volume change per click of the − / + buttons (0–1 scale).
-const VOLUME_STEP: f32 = 0.05;
-/// Audio delay change per click of the − / + buttons, in milliseconds.
-const AV_OFFSET_STEP_MS: i32 = 5;
+use crate::settings::{AV_OFFSET_STEP_MS, VOLUME_STEP};
 
 /// Something the user can click in the panel.
 #[derive(Debug, Clone, PartialEq)]

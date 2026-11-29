@@ -31,7 +31,7 @@ impl PlayerView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.show_stats {
+        if !self.settings.show_stats {
             return None;
         }
         let offset = self.stats_offset_in(window);
@@ -80,7 +80,7 @@ impl PlayerView {
     /// Ends a drag and saves where the box was dropped.
     pub(super) fn finish_overlay_drag(&mut self) {
         if self.overlay_drag.take().is_some() {
-            self.settings.save();
+            self.settings_changed();
         }
     }
 

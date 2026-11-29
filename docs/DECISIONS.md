@@ -514,9 +514,13 @@ it in three steps, each its own change, from the bottom up:
      every pick is saved first, so the policy finds it as the saved mode. Removed.
    - **`V` steps through the resolutions the selects list** and locks like a pick (D-019),
      instead of stepping through the raw mode list.
-2. **Settings as the only truth** (next). Typed setters keep the limits; changes are pushed
-   one way to the video view and audio and saved by the tick at most every 500 ms and on
-   close. The scaling mode stays a label in the file. Nothing copies values back.
+2. **Settings as the only truth** (done 2026-11-28). Volume, mute, A/V offset, scaling,
+   aspect and the stats switch live only in `Settings`; setters there keep the limits (the
+   A/V offset is now also clamped when a hand-edited file loads). Changes are pushed one way
+   to the video view (`set_picture_fit`) and the audio, and nothing copies them back. A change
+   is written at once after a quiet spell, otherwise by the tick at most every 500 ms
+   (`SaveSchedule`), and always on close. Scaling and aspect are typed in memory and stay
+   labels in the file, so old files load unchanged.
 3. **Player state** (after that). A module with no GPUI and no platform types takes every
    input as a command, with the current time passed in, and returns effects (start, stop,
    restart audio, read the HDMI input, save, status). `PlayerView` runs the effects and draws.
