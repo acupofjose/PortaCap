@@ -135,8 +135,8 @@ pub const NO_DEVICE_TEXT: &str =
     "Plug in a USB HDMI capture device. It appears here as soon as macOS sees it.";
 /// Shown when nothing is plugged in.
 #[cfg(target_os = "ios")]
-pub const NO_DEVICE_TEXT: &str =
-    "Plug in a USB HDMI capture device. It appears here as soon as iPadOS sees it.";
+pub const NO_DEVICE_TEXT: &str = "Plug in a USB HDMI capture device. It appears here as soon as iPadOS sees it. To try \
+     PortaCap without one, pick the demo under Settings > Video.";
 /// Shown when nothing is plugged in.
 #[cfg(target_os = "windows")]
 pub const NO_DEVICE_TEXT: &str =

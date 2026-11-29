@@ -74,6 +74,9 @@ enum BackgroundEvent {
     DevicesChanged,
     /// The user answered the camera/microphone prompt.
     PermissionsAnswered,
+    /// The iPad's audio session was interrupted and freed again, or its route changed, so
+    /// the sound streams have to be opened again.
+    AudioSessionChanged,
 }
 
 /// The root view.
@@ -148,6 +151,7 @@ pub struct PlayerView {
     /// Takes the keyboard back when what had it is no longer drawn.
     _focus_lost_watch: Subscription,
     _hotplug: Option<HotplugWatcher>,
+    _audio_session_watch: platform::AudioSessionWatcher,
     /// Keeps the display awake while the app is open (a player with a controller never
     /// touches the Mac), and keeps App Nap from slowing the app's timers and drawing while its
     /// window is covered or in the background: the game keeps playing there.
@@ -198,6 +202,10 @@ impl PlayerView {
         let hotplug_sender = background_events.clone();
         let hotplug = HotplugWatcher::start(move || {
             let _ = hotplug_sender.unbounded_send(BackgroundEvent::DevicesChanged);
+        });
+        let audio_session_sender = background_events.clone();
+        let audio_session_watch = platform::AudioSessionWatcher::start(move || {
+            let _ = audio_session_sender.unbounded_send(BackgroundEvent::AudioSessionChanged);
         });
 
         let window_size_watch =
@@ -256,6 +264,7 @@ impl PlayerView {
             was_pointer_hidden: false,
             smoke_test_deadline,
             _hotplug: Some(hotplug),
+            _audio_session_watch: audio_session_watch,
             _display_awake: platform::DisplayAwake::begin(
                 "Showing live video from a capture device",
             ),
@@ -294,6 +303,11 @@ impl PlayerView {
         match event {
             BackgroundEvent::DevicesChanged => self.refresh_devices(cx),
             BackgroundEvent::PermissionsAnswered => self.check_permissions(cx),
+            BackgroundEvent::AudioSessionChanged => {
+                let Some(active) = self.active.as_ref() else { return };
+                let remembered = self.settings.audio_pairings.get(&active.device.name).cloned();
+                self.restart_audio(remembered, cx);
+            }
         }
     }
 
@@ -497,7 +511,7 @@ impl PlayerView {
         let Some(active) = self.active.as_mut() else { return };
         let old_audio = std::mem::take(&mut active.audio);
         let device = active.device.clone();
-        let is_fake = self.fake_scenario.is_some();
+        let is_fake = capture_control::test_scenario(&device, self.fake_scenario).is_some();
         let control = self.audio_control.clone();
         let starting = cx.background_executor().spawn(async move {
             drop(old_audio);
@@ -753,10 +767,10 @@ impl PlayerView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.fake_scenario.is_some() {
+        let Some(active) = self.active.as_ref() else { return };
+        if capture_control::test_scenario(&active.device, self.fake_scenario).is_some() {
             return;
         }
-        let Some(active) = self.active.as_ref() else { return };
         let Some(next_name) = capture_control::next_audio_input(active.audio.input_name.as_deref())
         else {
             self.show_status("No audio inputs found");

@@ -8,7 +8,7 @@ use audio_core::{AudioQuirk, find_matching_audio_device};
 use audio_passthrough::{AudioPassthrough, AudioSource, PassthroughControl};
 use capture_core::{
     CaptureDevice, ModeChoice, NegotiationPreferences, UsbSpeed, VendorTiming, VideoMode,
-    choose_mode, looks_like_usb2_link,
+    choose_mode, is_test_device, looks_like_usb2_link,
 };
 use fake_capture::Scenario;
 
@@ -77,12 +77,23 @@ pub struct StartPlan {
     pub audio_control: PassthroughControl,
 }
 
-/// Lists devices: the fake ones when `PORTACAP_FAKE` is set, else real ones.
+/// Lists devices: the fake ones when `PORTACAP_FAKE` is set, else real ones, followed by the
+/// demo device where the platform offers it.
 pub fn list_devices(fake_scenario: Option<Scenario>) -> Vec<CaptureDevice> {
     if fake_scenario.is_some() {
         return platform::fake_devices();
     }
-    platform::list_video_devices()
+    let mut devices = platform::list_video_devices();
+    if platform::OFFERS_DEMO_DEVICE {
+        devices.push(capture_core::demo_device());
+    }
+    devices
+}
+
+/// The test pattern to show for `device`: the one `PORTACAP_FAKE` asked for, the plain one
+/// for the demo device, and none for real hardware.
+pub fn test_scenario(device: &CaptureDevice, fake_scenario: Option<Scenario>) -> Option<Scenario> {
+    fake_scenario.or_else(|| is_test_device(&device.unique_id).then_some(Scenario::Normal))
 }
 
 /// Starts video, then audio. Audio problems do not stop video.
@@ -90,13 +101,14 @@ pub fn list_devices(fake_scenario: Option<Scenario>) -> Vec<CaptureDevice> {
 /// # Errors
 /// Returns a user-facing message if video cannot start.
 pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
-    let modes = match plan.fake_scenario {
+    let scenario = test_scenario(&plan.device, plan.fake_scenario);
+    let modes = match scenario {
         Some(_) => platform::fake_device_modes(),
         None => platform::find_video_device_modes(&plan.device.unique_id)
             .ok_or_else(|| format!("{} is no longer connected", plan.device.name))?,
     };
     // Read before capture starts: the chip stops delivering video while it answers.
-    let input_timing = match plan.fake_scenario {
+    let input_timing = match scenario {
         Some(_) => None,
         None => platform::read_hdmi_input(&plan.device),
     };
@@ -108,7 +120,7 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
         .or_else(|| choose_mode(&modes, &preferences))
         .ok_or_else(|| format!("{} offers no usable video mode", plan.device.name))?;
 
-    let (capture, report) = match plan.fake_scenario {
+    let (capture, report) = match scenario {
         Some(scenario) => platform::start_fake_capture(scenario, &choice, plan.sinks),
         None => platform::start_capture(
             CaptureRequest {
@@ -120,10 +132,10 @@ pub fn start_device(plan: StartPlan) -> Result<ActiveCapture, String> {
     }
     .map_err(|error| error.to_string())?;
 
-    let usb_speed = if plan.fake_scenario.is_some() { None } else { read_usb_speed(&plan.device) };
+    let usb_speed = if scenario.is_some() { None } else { read_usb_speed(&plan.device) };
     let audio = start_audio(
         &plan.device,
-        plan.fake_scenario.is_some(),
+        scenario.is_some(),
         plan.remembered_audio_input.as_deref(),
         plan.audio_control,
     );

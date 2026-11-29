@@ -117,7 +117,10 @@ codegen-units = 1
 # - gpui-pre-apple: the Metal video shader stays sharp at whole-number scales (D-012, D-014).
 # - gpui-pre and gpui-pre-windows: an NV12 video surface for the DirectX renderer, with the same
 #   sharp rule (D-018).
+# - gpui-pre-ios: the iPad's home indicator fades out over the picture, and hardware keyboard
+#   keys reach key bindings (D-021).
 [patch.crates-io]
 gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-apple = { path = "vendor/gpui-pre-apple" }
+gpui-pre-ios = { path = "vendor/gpui-pre-ios" }
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }

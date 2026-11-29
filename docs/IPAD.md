@@ -1,7 +1,9 @@
 # PortaCap for iPad — port plan
 
-Status: accepted 2026-11-28 (D-021). I0 is done; I1, I2 and I3 are under way (the test tone
-plays on an iPad; the capture stick's sound is not yet tried). Progress is in `STATUS.md`.
+Status: accepted 2026-11-28 (D-021). I0 is done; I1 to I4 are under way. What can be done
+without a capture card is done (demo device, Help entries, interruption handling, privacy
+manifest, home indicator, hardware keyboard); the stick's picture and sound on an iPad are not
+yet tried. Progress is in `STATUS.md`.
 
 Goal: ship PortaCap on the App Store for iPad, built from this workspace, with as much of the
 Mac app's behaviour as iPadOS allows. App Store distribution was a non-goal in `SPEC.md` §2;
@@ -52,16 +54,16 @@ Not checked: a real capture card on an iPad, audio on iPadOS, anything on a devi
 | HDMI input reading and following (D-007) | **No** | No HID access. Automatic mode keeps D-009 without the input reading; Settings › Info says the input cannot be read on iPad. |
 | USB link speed | Partly | Falls back to the existing guess from the mode list (`usb_link.rs`). |
 | Settings sheet, status bar, stats overlay | Yes | Same views, sized for touch. Hover cards (codec help) open on tap. |
-| Keyboard shortcuts | Yes, with a hardware keyboard | Through GPUI's key events; check that `gpui-pre-ios` delivers key-downs without a focused text field. |
+| Keyboard shortcuts | Yes, with a hardware keyboard | `gpui-pre-ios` did not deliver key-downs without a focused text field; the vendored copy now does (`vendor/README.md`). Full screen and quit are left out of the list. |
 | Full screen, title bar | Different | iPad apps are full screen already; hide the status bar and home indicator while video plays. No title bar; a floating settings button that hides after 2 s, like the full-screen button on the Mac. |
 | Pointer hiding | Different | Not needed for touch; with a trackpad, hide the pointer with `UIPointerInteraction` if it shows over video. |
 | Display kept awake | Yes | `UIApplication.idleTimerDisabled` while capturing. |
 | Remembered window size | No | Not applicable. |
-| Help menu: Report an Issue, Licenses, About | Yes | Moved into a Settings › About tab; links open in Safari. |
-| Check for Updates | **No** | The App Store updates the app. Not reachable on iPad (no menu bar); keep it out of the About tab. |
+| Help menu: Report an Issue, Licenses, About | Yes | Buttons in Settings › Info, as on Windows; links open in Safari. The licence list is iPad's own. |
+| Check for Updates | **No** | The App Store updates the app. Left out of Settings › Info on iPad. |
 | Saved settings | Yes | `~/Library/Application Support` resolves inside the app container; the existing code works. |
 | Camera permission help (`PermissionStep`) | Yes | "Open Settings" uses `UIApplication.openSettingsURLString`. |
-| Fake device (`PORTACAP_FAKE`) | Yes | Environment variables are not available to App Store users, so the fake device also becomes a "Demo" entry in the device list. |
+| Fake device (`PORTACAP_FAKE`) | Yes | Environment variables are not available to App Store users, so the device list ends with a demo device (test pattern and tone). It starts only when picked. |
 
 ## Code changes
 
@@ -114,8 +116,8 @@ Not checked: a real capture card on an iPad, audio on iPadOS, anything on a devi
 
 ## Risks
 
-- `gpui-pre-ios` is young (about 3,600 lines). Expect patches for status-bar and
-  home-indicator hiding, key events and safe-area insets; vendor it like the other GPUI crates.
+- `gpui-pre-ios` is young (about 3,600 lines). It is vendored with patches for the home
+  indicator and hardware keys (`vendor/README.md`); expect more.
 - App Review may reject an app that does nothing without accessories. Mitigation: demo device,
   a clear empty state that names supported hardware, and a review video.
 - External camera behaviour on iPadOS (format locking, MJPEG on USB 2, audio from the same

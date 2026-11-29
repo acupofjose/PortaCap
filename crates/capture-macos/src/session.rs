@@ -123,6 +123,8 @@ fn configure_and_start(
     // SAFETY: balanced by `commitConfiguration` below on every path that
     // starts the session; an abandoned session is simply dropped.
     unsafe { session.beginConfiguration() };
+    #[cfg(target_os = "ios")]
+    allow_camera_while_multitasking(&session);
 
     add_device_input(&session, &device)?;
     let queue = DispatchQueue::new("dev.portacap.video", None);
@@ -244,4 +246,22 @@ fn build_report(device: &AVCaptureDevice, requested: &ModeChoice) -> StartReport
             },
         },
     }
+}
+
+/// Keeps the picture running in Split View, Slide Over and Stage Manager. Without this iPadOS
+/// interrupts the session as soon as another app shares the screen
+/// (`videoDeviceNotAvailableWithMultipleForegroundApps`), and showing the console next to a
+/// browser or chat is a normal way to use PortaCap. iPads without Stage Manager do not support
+/// it; there the session is interrupted as before.
+/// <https://developer.apple.com/documentation/avfoundation/accessing-the-camera-while-multitasking-on-ipad>
+#[cfg(target_os = "ios")]
+fn allow_camera_while_multitasking(session: &AVCaptureSession) {
+    // SAFETY: plain property access on a session inside its configuration block, which is
+    // where Apple asks for this property to be set.
+    let is_supported = unsafe { session.isMultitaskingCameraAccessSupported() };
+    if is_supported {
+        // SAFETY: as above; only set when the session reports support.
+        unsafe { session.setMultitaskingCameraAccessEnabled(true) };
+    }
+    tracing::info!(is_supported, "camera access while multitasking");
 }

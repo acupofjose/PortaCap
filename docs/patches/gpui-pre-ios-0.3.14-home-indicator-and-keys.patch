@@ -1,0 +1,229 @@
+--- a/Cargo.toml	2026-11-28 19:51:42
++++ b/Cargo.toml	2026-11-28 19:50:34
+@@ -145,6 +145,10 @@
+     "UIGeometry",
+     "UIGestureRecognizer",
+     "UIPanGestureRecognizer",
++    "UIKey",
++    "UIKeyConstants",
++    "UIPress",
++    "UIPressesEvent",
+     "UIScreenEdgePanGestureRecognizer",
+     "UIInterface",
+     "UIOpenURLContext",
+diff -ruN a/src/ios/hardware_keys.rs b/src/ios/hardware_keys.rs
+--- a/src/ios/hardware_keys.rs	1969-12-31 18:00:00
++++ b/src/ios/hardware_keys.rs	2026-11-28 19:50:13
+@@ -0,0 +1,76 @@
++//! PortaCap: hardware keyboard keys as GPUI keystrokes.
++//!
++//! UIKit reports a key on a hardware keyboard (Magic Keyboard, Smart Keyboard, Bluetooth) as a
++//! `UIPress` with a `UIKey` to the first responder. Upstream GPUI for iOS reads keys only
++//! through its hidden text field, so key bindings never fire without a focused text input.
++//! This turns a `UIKey` into the keystroke GPUI's macOS backend would produce for the same key.
++
++use gpui::{Keystroke, Modifiers};
++use objc2_ui_kit::{UIKey, UIKeyModifierFlags, UIKeyboardHIDUsage};
++
++/// The keystroke for `key`, or `None` for a key GPUI has no name for (a lone modifier).
++pub(crate) fn keystroke_for(key: &UIKey) -> Option<Keystroke> {
++    let flags = key.modifierFlags();
++    let modifiers = modifiers_from(flags);
++    let name = special_key_name(key.keyCode())
++        .map(str::to_string)
++        .or_else(|| printable_key_name(&key.charactersIgnoringModifiers().to_string()))?;
++    // Like macOS: no typed character while Command or Control is held.
++    let typed = key.characters().to_string();
++    let key_char = (!modifiers.platform && !modifiers.control && !typed.is_empty()
++        && !typed.chars().any(char::is_control))
++    .then_some(typed);
++    Some(Keystroke { modifiers, key: name, key_char })
++}
++
++/// GPUI's modifier set for UIKit's flags.
++fn modifiers_from(flags: UIKeyModifierFlags) -> Modifiers {
++    Modifiers {
++        control: flags.contains(UIKeyModifierFlags::Control),
++        alt: flags.contains(UIKeyModifierFlags::Alternate),
++        shift: flags.contains(UIKeyModifierFlags::Shift),
++        platform: flags.contains(UIKeyModifierFlags::Command),
++        function: false,
++    }
++}
++
++/// GPUI's name for a key that types no character of its own.
++fn special_key_name(code: UIKeyboardHIDUsage) -> Option<&'static str> {
++    let name = match code {
++        UIKeyboardHIDUsage::KeyboardReturnOrEnter => "enter",
++        UIKeyboardHIDUsage::KeyboardEscape => "escape",
++        UIKeyboardHIDUsage::KeyboardDeleteOrBackspace => "backspace",
++        UIKeyboardHIDUsage::KeyboardTab => "tab",
++        UIKeyboardHIDUsage::KeyboardSpacebar => "space",
++        UIKeyboardHIDUsage::KeyboardHome => "home",
++        UIKeyboardHIDUsage::KeyboardEnd => "end",
++        UIKeyboardHIDUsage::KeyboardPageUp => "pageup",
++        UIKeyboardHIDUsage::KeyboardPageDown => "pagedown",
++        UIKeyboardHIDUsage::KeyboardDeleteForward => "delete",
++        UIKeyboardHIDUsage::KeyboardRightArrow => "right",
++        UIKeyboardHIDUsage::KeyboardLeftArrow => "left",
++        UIKeyboardHIDUsage::KeyboardDownArrow => "down",
++        UIKeyboardHIDUsage::KeyboardUpArrow => "up",
++        _ => return function_key_name(code),
++    };
++    Some(name)
++}
++
++/// "f1" to "f12".
++fn function_key_name(code: UIKeyboardHIDUsage) -> Option<&'static str> {
++    const NAMES: [&str; 12] =
++        ["f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12"];
++    let first = UIKeyboardHIDUsage::KeyboardF1.0;
++    let index = usize::try_from(code.0.checked_sub(first)?).ok()?;
++    NAMES.get(index).copied()
++}
++
++/// The key's character, lower case, as GPUI names printable keys ("a", ",", "1").
++fn printable_key_name(characters: &str) -> Option<String> {
++    let mut chars = characters.chars();
++    let first = chars.next()?;
++    if chars.next().is_some() || first.is_control() {
++        return None;
++    }
++    Some(first.to_lowercase().collect())
++}
+diff -ruN a/src/ios/window.rs b/src/ios/window.rs
+--- a/src/ios/window.rs	2026-11-28 19:51:42
++++ b/src/ios/window.rs	2026-11-28 19:50:34
+@@ -43,7 +43,7 @@
+     UIGestureRecognizerDelegate, UIPanGestureRecognizer, UIRectCorner, UIRectEdge, UIScreen,
+     UIScreenEdgePanGestureRecognizer, UIScrollTypeMask, UITouch, UITraitCollection,
+     UITraitEnvironment, UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView,
+-    UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene,
++    UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene, UIPress, UIPressesEvent,
+ };
+ use parking_lot::Mutex;
+ use raw_window_handle::{HasDisplayHandle, HasWindowHandle, UiKitDisplayHandle, UiKitWindowHandle};
+@@ -98,6 +98,13 @@
+             }
+         }
+ 
++        // PortaCap: the home indicator fades out while nobody touches the screen, so it does
++        // not sit over the picture; any touch brings it back.
++        #[unsafe(method(prefersHomeIndicatorAutoHidden))]
++        fn prefers_home_indicator_auto_hidden(&self) -> bool {
++            true
++        }
++
+         #[unsafe(method(viewDidLayoutSubviews))]
+         fn view_did_layout_subviews(&self) {
+             unsafe {
+@@ -172,6 +179,41 @@
+             self.handle_touches(touches, event);
+         }
+ 
++        // PortaCap: take hardware keyboard keys (hardware_keys.rs). The view has to be the
++        // first responder to receive them.
++        #[unsafe(method(canBecomeFirstResponder))]
++        fn can_become_first_responder(&self) -> bool {
++            true
++        }
++
++        #[unsafe(method(didMoveToWindow))]
++        fn did_move_to_window(&self) {
++            unsafe {
++                let _: () = msg_send![super(self), didMoveToWindow];
++            }
++            if self.window().is_some() {
++                self.becomeFirstResponder();
++            }
++        }
++
++        #[unsafe(method(pressesBegan:withEvent:))]
++        fn presses_began(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
++            if !self.handle_presses(presses, true) {
++                unsafe {
++                    let _: () = msg_send![super(self), pressesBegan: presses, withEvent: event];
++                }
++            }
++        }
++
++        #[unsafe(method(pressesEnded:withEvent:))]
++        fn presses_ended(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
++            if !self.handle_presses(presses, false) {
++                unsafe {
++                    let _: () = msg_send![super(self), pressesEnded: presses, withEvent: event];
++                }
++            }
++        }
++
+         #[unsafe(method(touchesMoved:withEvent:))]
+         fn touches_moved(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+             self.handle_touches(touches, event);
+@@ -217,6 +259,28 @@
+         unsafe { msg_send![super(this), initWithFrame: frame] }
+     }
+ 
++    /// PortaCap: hands hardware keyboard presses to GPUI as key events. Returns whether GPUI
++    /// used every one of them; otherwise UIKit passes them on (system shortcuts).
++    fn handle_presses(&self, presses: &NSSet<UIPress>, is_down: bool) -> bool {
++        let main_thread = MainThreadMarker::from(self);
++        let mut is_all_handled = true;
++        for press in presses {
++            let keystroke = press
++                .key(main_thread)
++                .and_then(|key| super::hardware_keys::keystroke_for(&key));
++            let Some(keystroke) = keystroke else {
++                is_all_handled = false;
++                continue;
++            };
++            let is_handled = self
++                .ivars()
++                .with_window(|window| window.handle_key(keystroke, is_down))
++                .unwrap_or(false);
++            is_all_handled &= is_handled;
++        }
++        is_all_handled
++    }
++
+     fn handle_touches(&self, touches: &NSSet<UITouch>, event: Option<&UIEvent>) {
+         for touch in touches {
+             self.ivars()
+@@ -545,6 +609,27 @@
+         self.handle_keyboard_dismiss_touch(&event);
+         self.input_callback
+             .with(|callback| callback(PlatformInput::Touch(event)));
++    }
++
++    /// PortaCap: delivers a hardware keyboard key. Keys go to the hidden text field instead
++    /// while it is being typed into. Returns whether GPUI handled the key.
++    fn handle_key(&self, keystroke: gpui::Keystroke, is_down: bool) -> bool {
++        if self.text_input_view.isFirstResponder() {
++            return false;
++        }
++        self.modifiers.set(keystroke.modifiers);
++        let input = if is_down {
++            PlatformInput::KeyDown(gpui::KeyDownEvent {
++                keystroke,
++                is_held: false,
++                prefer_character_input: false,
++            })
++        } else {
++            PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke })
++        };
++        self.input_callback
++            .with(|callback| callback(input))
++            .is_some_and(|result| !result.propagate || result.default_prevented)
+     }
+ 
+     /// Delivers one step of a trackpad or mouse-wheel scroll gesture.
+diff -ruN a/src/ios.rs b/src/ios.rs
+--- a/src/ios.rs	2026-11-28 19:51:42
++++ b/src/ios.rs	2026-11-28 19:50:34
+@@ -3,6 +3,7 @@
+ mod application;
+ mod display;
+ mod events;
++mod hardware_keys;
+ mod platform;
+ mod text_input;
+ mod window;

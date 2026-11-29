@@ -31,8 +31,8 @@ const PREFERRED_SAMPLE_RATE_HZ: f64 = 48_000.0;
 /// About 256 frames at 48 kHz, as the desktop asks for (`audio-passthrough`).
 const PREFERRED_IO_BUFFER_SECONDS: f64 = 0.005;
 
-/// Whether the session has been set up and activated in this run. Changing the category of
-/// an active session that is playing would interrupt it, so it is done once.
+/// Whether the session's category has been set in this run. Changing the category of an
+/// active session that is playing would interrupt it, so it is done once.
 static IS_CONFIGURED: AtomicBool = AtomicBool::new(false);
 
 /// An input the audio session offers, such as the capture card or the built-in microphone.
@@ -56,23 +56,26 @@ impl fmt::Display for AudioSessionError {
 
 impl std::error::Error for AudioSessionError {}
 
-/// Sets the session up for playing the capture card's sound and activates it. Does the work
-/// once per run; later calls return at once.
+/// Sets the session up for playing the capture card's sound, once per run, and activates it.
+/// Activating again is needed after an interruption, which deactivates the session.
 ///
 /// # Errors
 /// Returns an error if iPadOS refuses the category or the activation, for example while
 /// another app holds the audio hardware during a call.
 pub fn configure_audio_session() -> Result<(), AudioSessionError> {
-    if IS_CONFIGURED.load(Ordering::Acquire) {
-        return Ok(());
-    }
     let session = shared_session();
-    set_play_and_record(&session)?;
-    request_rate_and_buffer(&session);
+    let is_new_setup = !IS_CONFIGURED.load(Ordering::Acquire);
+    if is_new_setup {
+        set_play_and_record(&session)?;
+        request_rate_and_buffer(&session);
+    }
     // SAFETY: a plain method call on the shared session; activating may block briefly, which
     // is why callers run on a background thread.
     unsafe { session.setActive_error(true) }
         .map_err(|error| failure("could not start the audio session", &error))?;
+    if !is_new_setup {
+        return Ok(());
+    }
     IS_CONFIGURED.store(true, Ordering::Release);
     // SAFETY: plain property reads on the shared session.
     let (sample_rate_hz, io_buffer_seconds) =
@@ -83,6 +86,12 @@ pub fn configure_audio_session() -> Result<(), AudioSessionError> {
         "audio session active"
     );
     Ok(())
+}
+
+/// Makes the next [`configure_audio_session`] set the session up from scratch, after the
+/// media server restarted and lost the setup.
+pub(crate) fn forget_audio_session_setup() {
+    IS_CONFIGURED.store(false, Ordering::Release);
 }
 
 /// The inputs the session offers now. Empty until [`configure_audio_session`] has succeeded,

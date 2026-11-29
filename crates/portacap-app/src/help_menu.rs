@@ -137,9 +137,10 @@ fn license_list(cx: &mut App) -> AnyElement {
     let libraries = build_info::libraries();
     let theme = cx.theme();
     let (muted, hover) = (theme.muted_foreground, theme.secondary_hover);
+    let verb = if crate::touch_layout::IS_TOUCH_FIRST { "tap" } else { "click" };
     let introduction = format!(
         "PortaCap is free software under {}. It is built with these {} open source \
-         libraries; click one to open its source.",
+         libraries; {verb} one to open its source.",
         build_info::LICENSE,
         libraries.len()
     );

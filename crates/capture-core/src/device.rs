@@ -1,5 +1,7 @@
 //! Capture devices as the rest of the app sees them.
 
+use crate::DEMO_DEVICE_ID;
+
 /// USB vendor and product id.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct UsbIds {
@@ -95,24 +97,29 @@ impl CaptureDevice {
 /// else the first one. With something running (possibly a fallback chosen while the preferred device was
 /// unplugged), the answer is `Some` only when the preferred device is present and not
 /// already the active one, so a replugged stick takes the picture back.
+///
+/// The demo device ([`DEMO_DEVICE_ID`]) is never chosen here: it starts only when the user
+/// picks it, so nobody without a card hears its tone uninvited. While it runs, the app counts
+/// as idle, so any real device that appears takes over.
 pub fn device_to_start<'a>(
     devices: &'a [CaptureDevice],
     preferred_id: Option<&str>,
     preferred_model_id: Option<&str>,
     active_id: Option<&str>,
 ) -> Option<&'a CaptureDevice> {
-    let by_id = preferred_id.and_then(|id| devices.iter().find(|device| device.unique_id == id));
+    let candidates = || devices.iter().filter(|device| device.unique_id != DEMO_DEVICE_ID);
+    let by_id = preferred_id.and_then(|id| candidates().find(|device| device.unique_id == id));
     let preferred = by_id.or_else(|| {
-        preferred_model_id.and_then(|model| devices.iter().find(|device| device.model_id == model))
+        preferred_model_id.and_then(|model| candidates().find(|device| device.model_id == model))
     });
-    match active_id {
+    match active_id.filter(|id| *id != DEMO_DEVICE_ID) {
         // A known capture chip first: on Windows the laptop's own webcam is a USB device too.
         None => preferred
             .or_else(|| {
-                devices.iter().find(|device| device.usb_ids.is_some_and(UsbIds::is_macrosilicon))
+                candidates().find(|device| device.usb_ids.is_some_and(UsbIds::is_macrosilicon))
             })
-            .or_else(|| devices.iter().find(|device| device.usb_ids.is_some()))
-            .or_else(|| devices.first()),
+            .or_else(|| candidates().find(|device| device.usb_ids.is_some()))
+            .or_else(|| candidates().next()),
         Some(active) => preferred.filter(|device| device.unique_id != active),
     }
 }
@@ -194,6 +201,26 @@ mod tests {
         let chosen =
             device_to_start(&devices, Some("stick-port-1"), Some("stick-model"), Some("obs"));
         assert_eq!(chosen.map(|d| d.unique_id.as_str()), Some("stick-port-2"));
+    }
+
+    #[test]
+    fn never_starts_the_demo_by_itself() {
+        let devices = [device(DEMO_DEVICE_ID, "demo-model")];
+        assert_eq!(device_to_start(&devices, None, None, None), None);
+        assert_eq!(device_to_start(&devices, Some(DEMO_DEVICE_ID), None, None), None);
+    }
+
+    #[test]
+    fn a_real_device_takes_over_from_the_demo() {
+        let devices = [device("stick", "stick-model"), device(DEMO_DEVICE_ID, "demo-model")];
+        let chosen = device_to_start(&devices, Some(DEMO_DEVICE_ID), None, Some(DEMO_DEVICE_ID));
+        assert_eq!(chosen.map(|d| d.unique_id.as_str()), Some("stick"));
+    }
+
+    #[test]
+    fn leaves_the_demo_running_when_no_real_device_is_there() {
+        let devices = [device(DEMO_DEVICE_ID, "demo-model")];
+        assert_eq!(device_to_start(&devices, None, None, Some(DEMO_DEVICE_ID)), None);
     }
 
     #[test]

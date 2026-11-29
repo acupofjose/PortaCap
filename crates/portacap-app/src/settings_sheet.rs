@@ -431,6 +431,8 @@ fn info_tab(
     // reach everything that only a menu or a key would otherwise offer.
     if HAS_WINDOW_MENU_BAR {
         sections.push(window_section(data, player, is_full_screen));
+    }
+    if SHOWS_HELP_IN_SHEET {
         sections.push(help_section());
     }
     for (title, lines) in &data.details {
@@ -460,15 +462,29 @@ fn window_section(
     section("Window", vec![setting_line("Status bar (I)", status_bar), buttons])
 }
 
+/// Whether the sheet offers the Help menu's entries: where no system menu bar holds them
+/// (Windows, whose menus live in the title bar and vanish in full screen, and iPadOS).
+const SHOWS_HELP_IN_SHEET: bool = HAS_WINDOW_MENU_BAR || cfg!(target_os = "ios");
+
+/// Whether PortaCap checks for updates itself. On iPadOS the App Store updates apps, and an
+/// App Store app must not point to other ways of getting a newer version.
+const CHECKS_FOR_UPDATES: bool = !cfg!(target_os = "ios");
+
 /// The Help menu's entries.
 fn help_section() -> AnyElement {
-    let buttons = button_row(vec![
+    let mut buttons = vec![
         action_button("settings-report-issue", "Report an Issue", Box::new(ReportIssue)),
         action_button("settings-licenses", "Open Source Licenses", Box::new(ShowLicenses)),
-        action_button("settings-updates", "Check for Updates", Box::new(CheckForUpdates)),
-        action_button("settings-about", "About PortaCap", Box::new(ShowAbout)),
-    ]);
-    section("Help", vec![buttons])
+    ];
+    if CHECKS_FOR_UPDATES {
+        buttons.push(action_button(
+            "settings-updates",
+            "Check for Updates",
+            Box::new(CheckForUpdates),
+        ));
+    }
+    buttons.push(action_button("settings-about", "About PortaCap", Box::new(ShowAbout)));
+    section("Help", vec![button_row(buttons)])
 }
 
 fn device_section(data: &PanelData, player: &WeakEntity<PlayerView>) -> AnyElement {

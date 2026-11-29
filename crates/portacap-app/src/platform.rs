@@ -91,6 +91,10 @@ pub fn hide_pointer_until_mouse_moves() {}
 /// GPUI then answers with the arrow, because it does not know the app hid it.
 pub const MUST_REPEAT_POINTER_HIDING: bool = cfg!(target_os = "windows");
 
+/// Whether the device list offers the demo device next to real ones. On iPad, App Review and
+/// anyone without a capture card can then see the app work (D-021).
+pub const OFFERS_DEMO_DEVICE: bool = cfg!(target_os = "ios");
+
 /// Whether frame generation can be offered: only the Windows video surface can mix two
 /// pictures (D-020).
 pub const CAN_MIX_PICTURES: bool = cfg!(target_os = "windows");
@@ -263,6 +267,40 @@ pub fn audio_input_names() -> Vec<String> {
     let ports = capture_macos::audio_input_ports();
     tracing::debug!(?ports, "audio inputs");
     ports.into_iter().map(|port| port.name).collect()
+}
+
+/// Watches the audio session for interruptions and route changes. Only iPadOS has one; the
+/// desktop's streams follow device changes by themselves, so nothing is watched there.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub struct AudioSessionWatcher;
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+impl AudioSessionWatcher {
+    /// Does nothing: `on_restart_needed` is never called on the desktop.
+    pub fn start(_on_restart_needed: impl Fn() + Send + Sync + 'static) -> Self {
+        Self
+    }
+}
+
+/// Watches the iPad's audio session and calls `on_restart_needed` when the sound streams have
+/// to be opened again: after an interruption, a route change or a media server restart.
+#[cfg(target_os = "ios")]
+pub struct AudioSessionWatcher {
+    /// Keeps the observers registered while the watcher lives.
+    _observers: capture_macos::AudioSessionWatcher,
+}
+
+#[cfg(target_os = "ios")]
+impl AudioSessionWatcher {
+    /// Starts watching. `on_restart_needed` may run on any thread: keep it short.
+    pub fn start(on_restart_needed: impl Fn() + Send + Sync + 'static) -> Self {
+        let observers = capture_macos::AudioSessionWatcher::start(move |change| {
+            if change.needs_restart() {
+                on_restart_needed();
+            }
+        });
+        Self { _observers: observers }
+    }
 }
 
 /// Gets the system ready to play sound from `input` (or from the test tone when `None`).

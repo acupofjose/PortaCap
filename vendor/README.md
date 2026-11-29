@@ -31,3 +31,21 @@ code as before.
 The full diffs are `docs/patches/gpui-pre-0.3.14-nv12-surface.patch` and
 `docs/patches/gpui-pre-windows-0.3.14-nv12-surface.patch`; apply each from the crate's folder
 with `patch -p1`.
+
+## `gpui-pre-ios/`
+
+`gpui-pre-ios` 0.3.14 from crates.io (Apache License 2.0, see `gpui-pre-ios/LICENSE-APACHE`),
+GPUI's UIKit platform for the iPad app (D-021), at the same version as above. Examples and
+tests of the crate are left out.
+
+**Modified:**
+
+- `src/ios/window.rs` lets the home indicator fade out while nobody touches the screen
+  (`prefersHomeIndicatorAutoHidden`), so it does not sit over the picture.
+- Hardware keyboards: upstream reads keys only through its hidden text field, so key bindings
+  never fire. The Metal view now becomes first responder and hands `UIPress` keys to GPUI as
+  key events; `src/ios/hardware_keys.rs` (new) names them as the macOS backend does. While the
+  text field is being typed into, keys still go to it. `Cargo.toml` adds the UIKit features.
+
+The diff is `docs/patches/gpui-pre-ios-0.3.14-home-indicator-and-keys.patch`; apply it from the
+crate's folder with `patch -p1`.

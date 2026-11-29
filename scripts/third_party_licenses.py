@@ -5,7 +5,8 @@ The app shows this list under Help > Open Source Licenses. Run it again whenever
 Cargo.lock changes; CI fails if the checked-in list is out of date.
 
 One list per system the app is built for, because each binary contains different
-libraries (AVFoundation bindings on macOS, the `windows` crates on Windows). Only
+libraries (AVFoundation bindings on macOS, the `windows` crates on Windows, GPUI's UIKit
+platform on iPadOS). Only
 libraries compiled into the app binary are listed: normal dependencies of
 `portacap-app`, followed through the lock file for that system's target. Build-time-only
 tools (build scripts, procedural macros) and test-only crates are left out.
@@ -27,6 +28,7 @@ APP_PACKAGE = "portacap-app"
 TARGETS = {
     "macos": "aarch64-apple-darwin",
     "windows": "x86_64-pc-windows-msvc",
+    "ios": "aarch64-apple-ios",
 }
 
 

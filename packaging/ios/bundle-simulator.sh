@@ -66,6 +66,8 @@ sed -e "s/\$(MARKETING_VERSION)/$version/" -e "s/\$(CURRENT_PROJECT_VERSION)/$bu
 # TARGETED_DEVICE_FAMILY.
 plutil -insert UIDeviceFamily -json '[2]' "$app_dir/Info.plist"
 add_app_icon "$app_dir"
+# The App Store privacy manifest; Xcode copies it as a resource.
+cp "$script_dir/PrivacyInfo.xcprivacy" "$app_dir/PrivacyInfo.xcprivacy"
 plutil -lint "$app_dir/Info.plist"
 
 codesign --force --sign - --timestamp=none "$app_dir"

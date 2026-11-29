@@ -24,7 +24,10 @@ pub const REPOSITORY_URL: &str = "https://github.com/acupofjose/portacap";
 #[cfg(target_os = "macos")]
 const THIRD_PARTY_LIBRARIES: &str = include_str!("../resources/third_party_licenses-macos.tsv");
 /// See the macOS list above.
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
+const THIRD_PARTY_LIBRARIES: &str = include_str!("../resources/third_party_licenses-ios.tsv");
+/// See the macOS list above.
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 const THIRD_PARTY_LIBRARIES: &str = include_str!("../resources/third_party_licenses-windows.tsv");
 
 /// One open source library built into the app.

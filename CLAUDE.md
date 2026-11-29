@@ -8,9 +8,10 @@
   `docs/STATUS.md` says what has been tried there), and iPadOS 17+ (D-021, `docs/IPAD.md`). UI = GPUI (`gpui-pre`) plus
   the gpui-kit component library, versions pinned together in the root `Cargo.toml` (D-014).
   Do not bump them without a dedicated PR and a re-run of the M0 checks in `docs/STATUS.md`.
-  Three GPUI crates are vendored with small patches (`vendor/README.md`): `gpui-pre-apple`
+  Four GPUI crates are vendored with small patches (`vendor/README.md`): `gpui-pre-apple`
   (sharp video scaling, D-012), `gpui-pre` and `gpui-pre-windows` (the Windows video surface,
-  D-018). A bump must re-apply the patches in `docs/patches/`.
+  D-018), and `gpui-pre-ios` (home indicator and hardware keys, D-021). A bump must re-apply
+  the patches in `docs/patches/`.
 - Video path on macOS: AVFoundation → `CVPixelBuffer` (NV12 full range, `420f`) →
   `gpui::surface()`, with no CPU copies of pixel data. On Windows: Media Foundation → one copy
   into `Nv12Image` → `gpui::surface()`, which uploads the planes to the graphics card. Never

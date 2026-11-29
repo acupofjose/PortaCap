@@ -29,6 +29,8 @@
 mod apple_strings;
 #[cfg(target_os = "ios")]
 mod audio_session;
+#[cfg(target_os = "ios")]
+mod audio_session_watch;
 mod discovery;
 #[cfg(target_os = "macos")]
 mod display_awake;
@@ -57,6 +59,8 @@ pub use audio_session::{
     AudioInputPort, AudioSessionError, audio_input_ports, configure_audio_session,
     prefer_audio_input,
 };
+#[cfg(target_os = "ios")]
+pub use audio_session_watch::{AudioSessionChange, AudioSessionWatcher};
 pub use capture_core::{AccessState, CaptureRequest, StartReport, WakeUi};
 pub use capture_core::{FAKE_DEVICE_ID, fake_device, fake_device_modes, fake_devices};
 pub use discovery::{find_video_device_modes, list_video_devices};

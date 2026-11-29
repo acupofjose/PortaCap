@@ -116,6 +116,17 @@ jobs:
       - name: Test (whole workspace)
         run: cargo test --workspace
 
+      # The iPad app (D-021) shares most code with the Mac app, so a change for the Mac can
+      # break it. Lint it for the simulator; this needs no signing. App Store builds are made
+      # by hand with Xcode (docs/IPAD.md).
+      - name: Lint (iPad)
+        env:
+          IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        run: |
+          rustup target add aarch64-apple-ios-sim
+          cargo clippy --target aarch64-apple-ios-sim -p capture-macos -p audio-passthrough \
+            -p portacap-app -- -D warnings
+
       - name: Build release binary
         run: cargo build --release -p portacap-app
 

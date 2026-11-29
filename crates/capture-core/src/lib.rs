@@ -36,7 +36,10 @@ pub use colour_range::ColourRange;
 pub use delivery::delivery_shortfall;
 pub use device::{CaptureDevice, UsbIds, device_to_start};
 pub use error::CaptureError;
-pub use fake_device::{FAKE_DEVICE_ID, fake_device, fake_device_modes, fake_devices};
+pub use fake_device::{
+    DEMO_DEVICE_ID, FAKE_DEVICE_ID, demo_device, fake_device, fake_device_modes, fake_devices,
+    is_test_device,
+};
 pub use fourcc::FourCc;
 pub use frame_pacer::{FramePacer, PacedPicture, PacingCounts, PacingState};
 pub use input_follow::InputResolutionFollower;

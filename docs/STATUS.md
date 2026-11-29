@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-29, iPad sound through the audio session (I2, part).
+Last updated: 2026-11-29, iPad demo device, Help entries, interruptions, privacy manifest and keyboard (I1–I4, part).
 
 ## How this code was written
 
@@ -321,8 +321,38 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   underruns in two 6 s runs (its sound goes through the Mac). The iPad's shortcut list no
   longer offers full screen and quit, which GPUI ignores there. The Help entries (Check for
   Updates, Report an Issue, licences, About) are not reachable on iPad at all: like the Mac,
-  it has no buttons for them in Settings, and unlike the Mac, no menu bar. **Not checked:** the capture stick's sound, headphones,
-  Bluetooth, unplugging, and interruptions such as calls or Siri (not handled yet).
+  it has no buttons for them in Settings, and unlike the Mac, no menu bar (fixed the next day,
+  below). **Not checked:** the capture stick's sound, headphones, Bluetooth, unplugging, and
+  interruptions such as calls or Siri (handled the next day, below, but not tried).
+- 2026-11-29, **iPad without the stick** (I1–I4, part):
+  - **Demo device.** The iPad's device list ends with "Demo (test pattern and tone)", the fake
+    device under its own id (`DEMO_DEVICE_ID`), so App Review and anyone without a card can
+    see the app work. It never starts by itself (`device_to_start` skips it, tested), so nobody
+    hears its tone uninvited, and any real device that appears takes over from it. The empty
+    screen on iPad points to it. Seen in the simulator: listed, not started on launch or
+    relaunch, started when tapped, with picture and tone.
+  - **Help on iPad.** Settings › Info has Report an Issue, Open Source Licenses and About;
+    Check for Updates is left out (the App Store updates the app). The licence list is now
+    generated for iPad too (`third_party_licenses-ios.tsv`, 411 libraries; it used Windows'
+    list before). Seen in the simulator: both dialogs open.
+  - **Interruptions and route changes.** `AudioSessionWatcher` (`capture-macos`) reopens the
+    sound streams after an interruption ends (call, Siri, alarm), when a device appears or goes
+    (headphones, AirPods, the card), and after a media server reset (set up again from
+    scratch). The capture session asks for camera access while multitasking, so the picture
+    keeps running in Split View and Stage Manager on iPads that support it (iPadOS 26 ignores
+    `UIRequiresFullScreen`). **Not checked:** any of this happening; only built.
+  - **Privacy manifest.** `packaging/ios/PrivacyInfo.xcprivacy`: no tracking, no collected
+    data; file timestamps (C617.1) and system boot time (35F9.1), as the binary calls `stat`
+    and `clock_gettime`. In the Xcode build and the simulator bundle.
+  - **Vendored `gpui-pre-ios`** (`vendor/README.md`): the home indicator fades out while
+    nobody touches the screen, and hardware keyboard keys now reach key bindings (upstream
+    read keys only through its text field). Seen in the simulator: Up raised the volume to
+    85 %, the indicator faded. The simulator cannot type letters as key presses, so letter
+    shortcuts are **not checked**. Portrait works in the simulator (camera and microphone
+    prompts, empty screen, Settings).
+  - CI lints the iPad app for the simulator on the `macos-arm64` runner. Installed and started
+    on the iPad (it lists the demo device). fmt, clippy for macOS, Windows and the iOS
+    simulator, and `cargo test --workspace` pass.
 - 2026-11-28, **publishing releases to GitHub** (D-022): GitHub had no releases and no
   workflow that made one. A `v*` tag on Gitea now publishes the disk image and the Windows zip
   on Gitea and GitHub, and fails without Developer ID signing and notarization, or without
