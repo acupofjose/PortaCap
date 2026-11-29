@@ -124,19 +124,23 @@ GitHub-hosted Apple Silicon Mac, and bundles an ad-hoc signed app. A third job b
 tests on Windows and uploads the zip made by `packaging\windows\bundle.ps1` (D-018; see
 `docs/WINDOWS_TESTS.md`). It uses no secrets.
 
-Release builds run on Gitea Actions instead.
+Release builds run on Gitea Actions instead, which also publishes them to GitHub (see
+"Releasing").
 
-`.gitea/workflows/build.yml` runs three jobs:
+`.gitea/workflows/build.yml` runs these jobs:
 
 1. **Portable crates** on any Linux runner (`ubuntu-latest`): format, clippy, tests.
-2. **App** on a self-hosted Apple Silicon Mac with the label `macos-arm64`: clippy and tests
+2. **App** on a self-hosted Apple Silicon Mac with the label `macos-arm64`: the release
+   script's tests, then for a `v*` tag a check that the release can be made, clippy and tests
    for the whole workspace, release build, bundle, sign, and upload
    `PortaCap-<version>-macos-arm64.dmg` as an artifact. The runner signs with the Developer ID
    identity in its keychain when there is one (ad-hoc otherwise) and notarizes when the
-   `portacap-notary` keychain profile exists. Tags `v*` also publish a Gitea release.
+   `portacap-notary` keychain profile exists. A `v*` tag fails without both.
 3. **App** on a self-hosted Windows PC with the label `windows-x64`: the licence and
    hardware-test checks, clippy and tests for the whole workspace, and the unsigned zip from
-   `packaging\windows\bundle.ps1` as an artifact. Tags do not attach it to the release.
+   `packaging\windows\bundle.ps1` as an artifact.
+4. **Publish release** (`v*` tags only), on the Mac runner, after both apps: a Gitea release
+   and a GitHub release, each with the disk image and the zip.
 
 Set up the Mac runner once:
 
@@ -173,3 +177,61 @@ sandbox, so register it only for repositories you trust.
 Actions must be enabled for the repository (Settings > Repository > Actions). The optional
 smoke test opens a window, so it only runs when the repository variable
 `PORTACAP_RUN_SMOKE=1` is set and the runner has a logged-in GUI session.
+
+## Releasing
+
+A tag `v<version>` pushed to Gitea publishes that version. **This makes the tagged code
+public**: the workflow pushes the tag, and `main` up to it, to
+<https://github.com/acupofjose/PortaCap> and publishes a release there, which Help › Check for
+Updates reads.
+
+Once, give the workflow a GitHub token:
+
+1. On GitHub: Settings > Developer settings > Personal access tokens > Fine-grained tokens.
+   Give it access to the PortaCap repository only, with the repository permissions
+   **Contents: Read and write** and **Workflows: Read and write** (GitHub refuses a push that
+   changes `.github/workflows` without the second).
+2. On Gitea: the repository's Settings > Actions > Secrets. Add the token under the name
+   `RELEASE_GITHUB_TOKEN`. Replace it there when it expires.
+
+For each release:
+
+1. Set `version` under `[workspace.package]` in the root `Cargo.toml`, then update
+   `Cargo.lock` and the licence lists:
+
+   ```sh
+   cargo update --workspace
+   python3 scripts/third_party_licenses.py
+   ```
+
+2. **Regenerate the release notes in `docs/releases/v1.2.0.md`, every time**, even if a draft
+   or an earlier attempt's file is there. Follow [`TEMPLATE.md`](releases/TEMPLATE.md): a
+   summary of changes, bug fixes and platform changes. Claude Code writes them when asked for
+   the release ([`CLAUDE.md`](../CLAUDE.md)); read them before going on. Then test the version
+   and notes:
+
+   ```sh
+   python3 tools/release/publish_release.py notes v1.2.0
+   ```
+
+3. Commit both to `main`, push, and wait for the build to pass. If more commits are to be
+   released after this, go back to step 2.
+4. Tag that commit, the one that changed the notes, and push the tag:
+
+   ```sh
+   git tag -a v1.2.0 -m "PortaCap 1.2.0"
+   git push origin v1.2.0
+   ```
+
+The release stops, with nothing published, when the tag does not match the version or is not on
+`main`, the notes are missing, a section is empty or the tagged commit does not change them,
+the token cannot push, an app fails to build or test, or the Mac app cannot be signed and
+notarized. If the tag itself must move to a new commit, nothing having reached GitHub, delete
+it (`git push origin :refs/tags/v1.2.0` and `git tag -d v1.2.0`), regenerate the notes and tag
+again. The GitHub release stays a draft until both downloads are uploaded; if that step fails,
+run the job again. A published GitHub release is never changed: delete it on GitHub first. The
+release does not wait for GitHub's own checks, which start when `main` arrives there.
+
+To try the whole path without offering anyone an update, release a test version such as
+`1.2.0-rc1`: GitHub marks it as a pre-release, and Check for Updates ignores it. It is still
+public.

@@ -308,6 +308,14 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   (`ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`) and `bundle-simulator.sh` runs `actool`
   itself. The Mac `.icns` came out byte-identical. Seen on the simulator's home screen;
   installed on the iPad.
+- 2026-11-28, **publishing releases to GitHub** (D-022): GitHub had no releases and no
+  workflow that made one. A `v*` tag on Gitea now publishes the disk image and the Windows zip
+  on Gitea and GitHub, and fails without Developer ID signing and notarization, or without
+  release notes rewritten in the tagged commit (`docs/releases/<tag>.md`), which become the
+  release text. Tested on the Mac: the release script against a stand-in GitHub and temporary
+  repositories, and the two signing steps with stand-in tools. The owner reports having added
+  the token to Gitea. **Not yet run:** the workflow itself, the token, and anything against the
+  real GitHub.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.

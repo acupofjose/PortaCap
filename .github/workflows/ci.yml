@@ -2,7 +2,8 @@
 # workspace on a GitHub-hosted Apple Silicon Mac and on Windows (D-018).
 # Nothing here signs, notarizes or publishes, and no secrets are used, so it is safe to run
 # on pull requests from forks.
-# Release builds (Developer ID signing, notarization) live in .gitea/workflows/build.yml.
+# Release builds (Developer ID signing, notarization) and the publishing of GitHub releases
+# live in .gitea/workflows/build.yml (D-022).
 
 name: ci
 
@@ -42,6 +43,8 @@ jobs:
         run: python3 scripts/third_party_licenses.py --check
       - name: Hardware-test log checker
         run: python3 -m unittest discover tools/hwtest
+      - name: Release script
+        run: python3 -m unittest discover tools/release
 
   macos-app:
     name: App (macOS, Apple Silicon)

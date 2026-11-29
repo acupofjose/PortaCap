@@ -494,3 +494,23 @@ Step four, the rest (2026-11-27):
 - **Packaging:** `packaging/ios/bundle-simulator.sh` builds an ad-hoc-signed bundle for the
   simulator. The `runtime-shaders` feature compiles GPUI's shaders at launch, for Macs without
   Xcode's Metal Toolchain; release builds must not use it.
+
+## D-022 — GitHub releases are published from Gitea
+
+- **Problem** (found 2026-11-28): Check for Updates reads GitHub releases, but nothing made
+  any: the GitHub workflow only checks the code, and tags published a Gitea release with the
+  Mac app alone.
+- **We chose** (owner's choice): the Gitea workflow builds both downloads and publishes them to
+  GitHub, so the Apple signing key and notary login stay on the owner's Mac. The other way,
+  building releases on GitHub, needs both stored there as secrets.
+- **Written notes** (owner's request): each tag needs `docs/releases/<tag>.md` (summary, bug
+  fixes, platform changes), written by an agent before tagging and read by the owner. They are
+  the text of both releases; GitHub's generated list of commits is not used.
+- **Regenerated for every tag** (owner's rule): an earlier draft is never reused, so nothing
+  committed after it is left out. The script checks that the tagged commit changes the file; it
+  cannot check what the notes say.
+- **One secret:** a fine-grained GitHub token limited to this repository, stored in Gitea.
+- **One script, standard library only** (`tools/release/publish_release.py`, tested), so the
+  runner needs no extra tool. It runs on the Mac runner, whose git is recent enough.
+- **Safety:** a draft is filled and then published; a published release and an existing tag are
+  never changed; GitHub's `main` only moves forward.
