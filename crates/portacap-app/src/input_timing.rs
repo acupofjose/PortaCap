@@ -1,4 +1,5 @@
-//! Knows the HDMI input timing, and moves the capture mode with it.
+//! Knows the HDMI input timing, and when to read it again. The player state moves the
+//! capture mode with it.
 //!
 //! Reading it sends commands to the capture chip, and the chip stops delivering video while
 //! it answers: a full reading takes about 60 ms and loses about three frames (measured
@@ -8,13 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use capture_core::{
-    InputResolutionFollower, ModeDecision, SignalPresence, VendorTiming, mode_for_new_input,
-};
-use gpui::Context;
-
-use super::PlayerView;
-use crate::platform;
+use capture_core::{InputResolutionFollower, SignalPresence, VendorTiming};
 
 /// How long after one reading started the next may start.
 const READ_INTERVAL: Duration = Duration::from_secs(2);
@@ -24,7 +19,7 @@ const READS_AFTER_INTERRUPTION: u8 = 2;
 
 /// What is known about the HDMI input, and whether it needs asking again.
 #[derive(Debug, Default)]
-pub(super) struct InputTimingState {
+pub(crate) struct InputTimingState {
     /// The latest good reading, with the id of the device it came from.
     reading: Option<(String, VendorTiming)>,
     /// A background read has not come back yet.
@@ -42,14 +37,14 @@ pub(super) struct InputTimingState {
 
 impl InputTimingState {
     /// The latest reading, if it came from the device `device_id`.
-    pub(super) fn reading_for(&self, device_id: &str) -> Option<VendorTiming> {
+    pub(crate) fn reading_for(&self, device_id: &str) -> Option<VendorTiming> {
         self.reading.as_ref().filter(|(id, _)| id == device_id).map(|(_, timing)| *timing)
     }
 
     /// Takes over from a capture that just started on `device_id`: `timing` is what was read
     /// before it started, `resolution` what its mode was chosen for. Without a timing, the
     /// input is asked again once there is a picture.
-    pub(super) fn start_capture(
+    pub(crate) fn start_capture(
         &mut self,
         device_id: &str,
         timing: Option<VendorTiming>,
@@ -65,19 +60,24 @@ impl InputTimingState {
     }
 
     /// The resolution last followed, if the capture about to start is of the same device.
-    pub(super) fn followed_resolution(&self, is_same_device: bool) -> Option<(u32, u32)> {
+    pub(crate) fn followed_resolution(&self, is_same_device: bool) -> Option<(u32, u32)> {
         self.followed.filter(|_| is_same_device)
     }
 
+    /// Notes that a read came back for a capture that has ended; its answer is not used.
+    pub(crate) fn abandon_read(&mut self) {
+        self.is_reading = false;
+    }
+
     /// Forgets what belongs to the capture that is stopping.
-    pub(super) fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         self.reading = None;
         self.reads_wanted = 0;
         self.has_been_live = false;
     }
 
     /// Whether to start a read at `now`, given what the picture is doing.
-    fn is_read_due(&mut self, presence: SignalPresence, now: Instant) -> bool {
+    pub(crate) fn is_read_due(&mut self, presence: SignalPresence, now: Instant) -> bool {
         let is_interrupted = match presence {
             SignalPresence::Black => true,
             SignalPresence::NoFrames => self.has_been_live,
@@ -99,7 +99,7 @@ impl InputTimingState {
 
     /// Notes that a read started at `now`. Only reads taken with a picture count towards
     /// the ones wanted after an interruption.
-    fn start_read(&mut self, presence: SignalPresence, now: Instant) {
+    pub(crate) fn start_read(&mut self, presence: SignalPresence, now: Instant) {
         if presence == SignalPresence::Live {
             self.reads_wanted = self.reads_wanted.saturating_sub(1);
         }
@@ -110,7 +110,7 @@ impl InputTimingState {
     /// Takes the answer for `device_id`. A failed read forgets the old one, so a timing that
     /// can no longer be confirmed is not shown. Returns `true` if what is known changed in a
     /// way worth logging: picture size or whole refresh rate.
-    fn finish_read(&mut self, device_id: String, timing: Option<VendorTiming>) -> bool {
+    pub(crate) fn finish_read(&mut self, device_id: String, timing: Option<VendorTiming>) -> bool {
         let summary =
             |timing: &VendorTiming| (timing.width, timing.height, timing.refresh_hz.round() as u32);
         let before = self.reading.as_ref().map(|(_, timing)| summary(timing));
@@ -121,7 +121,10 @@ impl InputTimingState {
     }
 
     /// The new input resolution, once a change from the followed one has settled.
-    fn observe_resolution(&mut self, timing: Option<VendorTiming>) -> Option<(u32, u32)> {
+    pub(crate) fn observe_resolution(
+        &mut self,
+        timing: Option<VendorTiming>,
+    ) -> Option<(u32, u32)> {
         let reading = timing.map(|timing| (timing.width, timing.height));
         let changed = self.follower.observe(reading)?;
         self.followed = Some(changed);
@@ -129,70 +132,8 @@ impl InputTimingState {
     }
 }
 
-impl PlayerView {
-    /// Called from the overlay ticker: starts a read when the picture calls for one.
-    pub(super) fn refresh_input_timing(
-        &mut self,
-        presence: SignalPresence,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(device) = self.active.as_ref().map(|active| active.device.clone()) else {
-            return;
-        };
-        let now = Instant::now();
-        if !platform::is_hdmi_input_readable(&device)
-            || !self.input_timing.is_read_due(presence, now)
-        {
-            return;
-        }
-        self.input_timing.start_read(presence, now);
-        let reading = cx.background_executor().spawn(async move {
-            let timing = platform::read_hdmi_input(&device);
-            (device.unique_id, timing)
-        });
-        cx.spawn(async move |this, cx| {
-            let (device_id, timing) = reading.await;
-            let _ = this.update(cx, |this, cx| this.finish_input_timing(device_id, timing, cx));
-        })
-        .detach();
-    }
-
-    fn finish_input_timing(
-        &mut self,
-        device_id: String,
-        timing: Option<VendorTiming>,
-        cx: &mut Context<Self>,
-    ) {
-        // An answer that arrives after the capture stopped or moved to another device is old.
-        if self.active.as_ref().is_none_or(|active| active.device.unique_id != device_id) {
-            self.input_timing.is_reading = false;
-            return;
-        }
-        if self.input_timing.finish_read(device_id, timing) {
-            log_input_timing(timing);
-            cx.notify();
-        }
-        self.follow_input_resolution(timing, cx);
-    }
-
-    /// Restarts the capture when the input has settled on a resolution that automatic mode
-    /// would capture differently. A saved mode stays (the mode policy decides, D-023).
-    fn follow_input_resolution(&mut self, timing: Option<VendorTiming>, cx: &mut Context<Self>) {
-        let Some((width, height)) = self.input_timing.observe_resolution(timing) else { return };
-        let Some(active) = self.active.as_ref() else { return };
-        let preferences = self.settings.negotiation_preferences(&active.device.model_id);
-        let current = ModeDecision { choice: active.choice.clone(), source: active.choice_source };
-        if mode_for_new_input(&active.modes, &preferences, &current, (width, height)).is_none() {
-            return;
-        }
-        let device = active.device.clone();
-        self.show_status(&format!("Input is {width}×{height}: changing video mode"));
-        self.start_device(device, cx);
-    }
-}
-
 /// Logs a change of the input timing, for hardware tests.
-fn log_input_timing(timing: Option<VendorTiming>) {
+pub(crate) fn log_input_timing(timing: Option<VendorTiming>) {
     if let Some(timing) = timing {
         tracing::info!(
             event = "input_timing",

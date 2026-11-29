@@ -21,11 +21,15 @@ mod help_menu;
 mod help_text;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod in_between;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
+mod input_timing;
 mod nvidia_setup;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod overlays;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod platform;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
+mod player_state;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "ios"))]
 mod player_view;
 mod settings;

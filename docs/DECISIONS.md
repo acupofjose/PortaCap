@@ -521,11 +521,16 @@ it in three steps, each its own change, from the bottom up:
    is written at once after a quiet spell, otherwise by the tick at most every 500 ms
    (`SaveSchedule`), and always on close. Scaling and aspect are typed in memory and stay
    labels in the file, so old files load unchanged.
-3. **Player state** (after that). A module with no GPUI and no platform types takes every
-   input as a command, with the current time passed in, and returns effects (start, stop,
-   restart audio, read the HDMI input, save, status). `PlayerView` runs the effects and draws.
-   Every finished background job carries the id of the session it belongs to, so a stale
-   result is thrown away off the UI thread. Keys and the settings sheet send the same commands.
+3. **Player state** (done 2026-11-28, `player_state.rs`). A module with no GPUI and no
+   platform types takes every input as a command, with the current time passed in, and
+   returns effects (start, stop, restart audio, read the HDMI input, save, pass values to the
+   video view and the audio). `PlayerView` runs the effects and draws; the handles that keep a
+   session running stay with it, by session id. Every finished background job carries that
+   id, so a stale result is thrown away and its handles are dropped off the UI thread. Keys
+   and the settings sheet send the same commands, and the state always sets a status
+   message; the window does not draw it while the settings sheet is open, which shows the
+   value itself (owner's choice). The window-only parts stay in the view: pointer hiding,
+   the sheet, menus, window size tracking and NVIDIA's download.
 
 **Why this order:** the player state uses the mode policy and the settings. Making those deep
 first means it calls them instead of absorbing their rules.

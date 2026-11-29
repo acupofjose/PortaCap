@@ -23,6 +23,7 @@ use gpui_kit::component::{
 
 use super::PlayerView;
 use crate::help_text;
+use crate::player_state::Command;
 use crate::settings_sheet::SettingsSheet;
 use crate::touch_layout::{
     CONTROL_SIZE, IS_TOUCH_FIRST, SHEET_HEADER_TOP_PADDING, SHEET_WIDTH, STATUS_BAR_HEIGHT,
@@ -48,7 +49,7 @@ impl PlayerView {
     /// under the indicator.
     pub(super) fn reserved_height(&self, window: &Window) -> f32 {
         let title = if window.is_fullscreen() { 0.0 } else { f32::from(TITLE_BAR_HEIGHT) };
-        let status = if self.settings.show_status_bar {
+        let status = if self.state.settings().show_status_bar {
             STATUS_BAR_HEIGHT + f32::from(window.insets().safe_area.bottom)
         } else {
             0.0
@@ -63,12 +64,6 @@ impl PlayerView {
             self.needs_audio_input_refresh = true;
         }
         self.is_settings_open = is_open;
-    }
-
-    /// Shows or hides the status bar and remembers the choice.
-    pub(super) fn toggle_status_bar_now(&mut self) {
-        self.settings.show_status_bar = !self.settings.show_status_bar;
-        self.settings_changed();
     }
 
     /// The settings sheet: a panel sliding in from the left over the picture and status bar,
@@ -228,10 +223,9 @@ impl PlayerView {
             .xsmall()
             .icon(IconName::PanelBottom)
             .tooltip("Status bar (I)")
-            .selected(self.settings.show_status_bar)
+            .selected(self.state.settings().show_status_bar)
             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
-                view.toggle_status_bar_now();
-                cx.notify();
+                view.send(Command::ToggleStatusBar, cx);
             }));
         let settings_button = Button::new("title-settings")
             .ghost()
@@ -279,7 +273,7 @@ impl PlayerView {
         window: &Window,
         cx: &App,
     ) -> Option<AnyElement> {
-        if !self.settings.show_status_bar {
+        if !self.state.settings().show_status_bar {
             return None;
         }
         let theme = cx.theme();
@@ -316,9 +310,13 @@ impl PlayerView {
 
     /// "Device · mode · USB link", or what is going on when nothing is capturing.
     fn device_summary(&self) -> String {
-        let Some(active) = &self.active else {
-            return if self.is_starting { "Starting capture…" } else { "No capture device" }
-                .to_string();
+        let Some(active) = self.state.session() else {
+            return if self.state.is_starting() {
+                "Starting capture…"
+            } else {
+                "No capture device"
+            }
+            .to_string();
         };
         let mode = mode_summary(&active.report.active_mode, active.report.active_fps);
         let mut parts = vec![active.device.name.clone(), mode];
@@ -330,21 +328,22 @@ impl PlayerView {
 
     /// "Audio: input · volume", or why there is no sound.
     fn audio_summary(&self) -> String {
-        let Some(active) = &self.active else { return "Audio: off".to_string() };
-        if active.audio.passthrough.is_none() {
+        let Some(active) = self.state.session() else { return "Audio: off".to_string() };
+        if active.audio.description.is_none() {
             return "Audio: not playing".to_string();
         }
         let input = active.audio.input_name.as_deref().unwrap_or("automatic");
-        if self.settings.is_muted {
+        let settings = self.state.settings();
+        if settings.is_muted {
             return format!("Audio: {input} · muted");
         }
-        format!("Audio: {input} · {:.0} %", self.settings.volume * 100.0)
+        format!("Audio: {input} · {:.0} %", settings.volume * 100.0)
     }
 
     /// The most important problem worth a glance: a substituted mode, a slow USB link, a
     /// device delivering fewer frames than promised, or an audio problem.
     fn first_warning(&self) -> Option<String> {
-        let active = self.active.as_ref()?;
+        let active = self.state.session()?;
         if let NegotiationOutcome::Substituted { requested, actual } = &active.report.outcome {
             return Some(format!("Asked for {requested}, got {actual}"));
         }
