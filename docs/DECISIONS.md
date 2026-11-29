@@ -122,10 +122,17 @@ and is never changed. While running, a new size read twice in a row restarts the
 
 Releases ship as a disk image (`.dmg`, since 2026-11-24; a `.zip` before). People expect to
 open an image and drag the app to Applications, and an app left in Downloads runs translocated
-from a random read-only path. `packaging/macos/make-dmg.sh` uses only `hdiutil`. Notarization
-is done twice (app, then image), because a ticket staples only to the exact file Apple checked:
-the stapled app keeps working offline once copied out, and the stapled image passes Gatekeeper
-when opened.
+from a random read-only path. `packaging/macos/make-dmg.sh` uses only tools every Mac has.
+
+The image's window is styled (since 2026-11-28) with a background drawn by
+`tools/dmg/make-background.swift` and a Finder layout saved once by `tools/dmg/make-layout.sh`.
+Both results are committed and copied into each image. Tools such as `create-dmg` arrange the
+window during the build by scripting Finder, which needs a desktop session and a permission
+prompt on the runner, and `dmgbuild` needs Python packages installed there.
+
+Notarization is done twice (app, then image), because a ticket staples only to the exact file
+Apple checked: the stapled app keeps working offline once copied out, and the stapled image
+passes Gatekeeper when opened.
 
 ## D-012 — Vendored GPUI 0.2.2 with one shader change, for sharp integer scaling
 

@@ -33,6 +33,20 @@ packaging/macos/bundle.sh target/release/portacap dist            # ad-hoc signe
 packaging/macos/bundle.sh target/release/portacap dist "Developer ID Application: You (TEAMID)"
 ```
 
+The disk image's window has a drawn background, fixed icon positions and a volume icon. They
+are files in `packaging/macos/dmg/`, copied in by `make-dmg.sh`, so building an image never
+drives Finder. To change the look, edit `tools/dmg/make-background.swift` and redraw:
+
+```sh
+swift tools/dmg/make-background.swift   # writes packaging/macos/dmg/background.tiff
+tools/dmg/make-layout.sh                # only if icon positions or the window size changed
+```
+
+Positions appear in both files and must match. `make-layout.sh` asks Finder to arrange a
+scratch image and saves the result as `packaging/macos/dmg/DS_Store`: run it in a logged-in
+desktop session with no disk image named PortaCap mounted, and allow your terminal to control
+Finder if macOS asks.
+
 To share the app with other Macs, sign with a Developer ID identity and notarize it. Create the
 notary credentials once (it asks for an app-specific password from appleid.apple.com):
 
@@ -75,7 +89,7 @@ apps read capture devices. To see the prompt again:
 | `crates/audio-passthrough` | audio streams via cpal (CoreAudio, WASAPI) |
 | `crates/portacap-app` | the GPUI app |
 | `docs/` | spec, decisions, status, latency log |
-| `packaging/macos` | Info.plist, entitlements, bundle script |
+| `packaging/macos` | Info.plist, entitlements, bundle and disk image scripts, the image's window layout |
 | `packaging/windows` | icon, bundle script |
 | `vendor/` | GPUI crates with small patches (`vendor/README.md`) |
 

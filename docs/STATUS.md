@@ -331,6 +331,11 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   repositories, and the two signing steps with stand-in tools. The owner reports having added
   the token to Gitea. **Not yet run:** the workflow itself, the token, and anything against the
   real GitHub.
+- 2026-11-28, **styled disk image**: the Mac download now opens as a 660 × 400 window with a
+  drawn background, the app and the Applications link in fixed places, and the app icon on the
+  volume. Tested on macOS 26 in dark mode with ad-hoc signed images: the window looked as
+  intended, also with a second copy mounted. **Not checked:** light mode, macOS 15, a signed
+  and notarized image, and a build on the Gitea runner.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.
