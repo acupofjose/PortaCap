@@ -26,9 +26,11 @@ objc2-core-media.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 signal-probe.workspace = true
 
-# The display is kept awake through UIKit's idle timer on iPadOS.
+# The display is kept awake through UIKit's idle timer on iPadOS, and the audio session is
+# set up through AVFAudio.
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2-ui-kit = { workspace = true, features = ["UIApplication", "UIResponder"] }
+objc2-avf-audio.workspace = true
 
 [lints]
 workspace = true

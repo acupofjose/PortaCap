@@ -303,8 +303,7 @@ impl PlayerView {
         if self.fake_scenario.is_some() {
             return;
         }
-        let listing =
-            cx.background_executor().spawn(async { audio_passthrough::input_device_names() });
+        let listing = cx.background_executor().spawn(async { platform::audio_input_names() });
         cx.spawn(async move |this, cx| {
             let names = listing.await;
             let _ = this.update(cx, |this, cx| {

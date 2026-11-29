@@ -169,8 +169,17 @@ fn help_menu() -> Menu {
     )
 }
 
-/// Shortcut list for the settings sheet's Info tab.
-pub const SHORTCUT_HELP: &[(&str, &str)] = &[
+/// The shortcuts this system's app offers, for the help list. An iPad app always fills its
+/// window and may not quit itself (GPUI does nothing for either there), so those two are
+/// left out on iPad.
+pub fn shortcut_help() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    let left_out: &[&str] =
+        if cfg!(target_os = "ios") { &[FULL_SCREEN_HELP, QUIT_HELP] } else { &[] };
+    SHORTCUT_HELP.iter().filter(move |(keys, _)| !left_out.contains(keys))
+}
+
+/// Every shortcut with its meaning; see [`shortcut_help`].
+const SHORTCUT_HELP: &[(&str, &str)] = &[
     (FULL_SCREEN_HELP, "full screen (Esc leaves)"),
     ("Tab", "stats overlay"),
     ("I", "status bar: device, mode, signal, audio"),

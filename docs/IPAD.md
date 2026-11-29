@@ -1,6 +1,7 @@
 # PortaCap for iPad — port plan
 
-Status: accepted 2026-11-28 (D-021). I0 is done in the simulator; progress is in `STATUS.md`.
+Status: accepted 2026-11-28 (D-021). I0 is done; I1, I2 and I3 are under way (the test tone
+plays on an iPad; the capture stick's sound is not yet tried). Progress is in `STATUS.md`.
 
 Goal: ship PortaCap on the App Store for iPad, built from this workspace, with as much of the
 Mac app's behaviour as iPadOS allows. App Store distribution was a non-goal in `SPEC.md` §2;
@@ -57,7 +58,7 @@ Not checked: a real capture card on an iPad, audio on iPadOS, anything on a devi
 | Display kept awake | Yes | `UIApplication.idleTimerDisabled` while capturing. |
 | Remembered window size | No | Not applicable. |
 | Help menu: Report an Issue, Licenses, About | Yes | Moved into a Settings › About tab; links open in Safari. |
-| Check for Updates | **No** | Not allowed on the App Store. |
+| Check for Updates | **No** | The App Store updates the app. Not reachable on iPad (no menu bar); keep it out of the About tab. |
 | Saved settings | Yes | `~/Library/Application Support` resolves inside the app container; the existing code works. |
 | Camera permission help (`PermissionStep`) | Yes | "Open Settings" uses `UIApplication.openSettingsURLString`. |
 | Fake device (`PORTACAP_FAKE`) | Yes | Environment variables are not available to App Store users, so the fake device also becomes a "Demo" entry in the device list. |

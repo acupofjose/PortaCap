@@ -244,3 +244,50 @@ pub fn system_description() -> String {
 pub fn system_description() -> String {
     format!("Windows {}", capture_windows::windows_version())
 }
+
+/// Names of the audio inputs the system offers.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub fn audio_input_names() -> Vec<String> {
+    audio_passthrough::input_device_names()
+}
+
+/// Names of the audio inputs the audio session offers. cpal lists only "Default Device" on
+/// iPadOS, and the session lists inputs only once it is set up to record, so it is set up
+/// first; if that fails, the list is empty and the reason is logged.
+#[cfg(target_os = "ios")]
+pub fn audio_input_names() -> Vec<String> {
+    if let Err(error) = capture_macos::configure_audio_session() {
+        tracing::warn!(%error, "audio session not available");
+        return Vec::new();
+    }
+    let ports = capture_macos::audio_input_ports();
+    tracing::debug!(?ports, "audio inputs");
+    ports.into_iter().map(|port| port.name).collect()
+}
+
+/// Gets the system ready to play sound from `input` (or from the test tone when `None`).
+/// Nothing to do on the desktop, where audio-passthrough opens inputs by name.
+///
+/// # Errors
+/// Never on the desktop.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the iPadOS version, which can fail"
+)]
+pub fn prepare_audio(_input: Option<&str>) -> Result<(), String> {
+    Ok(())
+}
+
+/// Sets up the iPad's audio session and makes `input` the input cpal records from.
+///
+/// # Errors
+/// Returns the reason, worded for the user, if the session or the input is refused.
+#[cfg(target_os = "ios")]
+pub fn prepare_audio(input: Option<&str>) -> Result<(), String> {
+    capture_macos::configure_audio_session().map_err(|error| error.to_string())?;
+    match input {
+        Some(name) => capture_macos::prefer_audio_input(name).map_err(|error| error.to_string()),
+        None => Ok(()),
+    }
+}
