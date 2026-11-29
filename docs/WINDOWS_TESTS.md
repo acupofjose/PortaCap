@@ -82,8 +82,8 @@ Clear the variable before the next steps: `Remove-Item Env:PORTACAP_FAKE`.
 - [ ] Set Settings › System › Power › "Turn off my screen after" to 1 minute. Leave the app
       playing without touching the PC for 2 minutes: the screen stays on.
 - [ ] Quit the app and wait 2 minutes: the screen turns off as usual.
-- [ ] `powercfg /requests` (in an administrator PowerShell) lists `portacap.exe` under
-      DISPLAY while the app runs.
+- [ ] `powercfg /requests` (in an administrator PowerShell) lists `portacap.exe` (`PortaCap.exe`
+      for the download) under DISPLAY while the app runs.
 
 ## 6. Camera privacy
 
@@ -104,6 +104,6 @@ Clear the variable before the next steps: `Remove-Item Env:PORTACAP_FAKE`.
 powershell -ExecutionPolicy Bypass -File packaging\windows\bundle.ps1
 ```
 
-- [ ] On a PC without the development tools, unzip and start `portacap.exe`: it runs, with its
+- [ ] On a PC without the development tools, unzip and start `PortaCap.exe`: it runs, with its
       icon in Explorer and on the taskbar. (Unsigned, so SmartScreen warns once.)
 - [ ] Starting it from a terminal shows log lines there when `$env:RUST_LOG="info"` is set.

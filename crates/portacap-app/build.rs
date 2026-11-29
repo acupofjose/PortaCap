@@ -153,9 +153,9 @@ BEGIN
         BEGIN
             VALUE "FileDescription", "PortaCap"
             VALUE "FileVersion", "{version}"
-            VALUE "InternalName", "portacap"
+            VALUE "InternalName", "PortaCap"
             VALUE "LegalCopyright", "Licensed under {license}"
-            VALUE "OriginalFilename", "portacap.exe"
+            VALUE "OriginalFilename", "PortaCap.exe"
             VALUE "ProductName", "PortaCap"
             VALUE "ProductVersion", "{version}"
         END

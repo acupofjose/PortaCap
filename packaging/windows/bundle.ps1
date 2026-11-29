@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-Builds portacap.exe, optionally signs it, and packs it into a zip people can download.
+Builds PortaCap.exe, optionally signs it, and packs it into a zip people can download.
 
 .DESCRIPTION
 The Windows counterpart of packaging\macos\bundle.sh. The zip is
-dist\PortaCap-<version>-windows-x64.zip and holds one folder with portacap.exe, both licence
+dist\PortaCap-<version>-windows-x64.zip and holds one folder with PortaCap.exe, both licence
 files and the list of open source libraries built into the app. PortaCap needs no installer:
-unzip it anywhere and start portacap.exe.
+unzip it anywhere and start PortaCap.exe.
 
 The script builds with the C runtime linked into the program, so people need no Visual C++
 Redistributable; every other DLL the program asks for comes with Windows (checked on
@@ -189,7 +189,7 @@ $zipPath = Join-Path $outputPath "$packageName.zip"
 if (Test-Path -LiteralPath $stagingPath) { Remove-Item -LiteralPath $stagingPath -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $stagingPath | Out-Null
 try {
-    $stagedProgram = Join-Path $stagingPath 'portacap.exe'
+    $stagedProgram = Join-Path $stagingPath 'PortaCap.exe'
     Copy-Item -LiteralPath $binaryPath -Destination $stagedProgram
     foreach ($license in 'LICENSE-MIT', 'LICENSE-APACHE') {
         Copy-Item -LiteralPath (Join-Path $repositoryRoot $license) -Destination $stagingPath
@@ -202,7 +202,7 @@ try {
         if (-not $TimestampUrl) { $TimestampUrl = 'http://timestamp.digicert.com' }
         Add-Signature $stagedProgram $SigningIdentity $TimestampUrl
     } else {
-        Write-Host 'No signing certificate configured: portacap.exe is not signed.'
+        Write-Host 'No signing certificate configured: PortaCap.exe is not signed.'
     }
     New-ReleaseZip $zipPath $packageName $stagingPath
 } finally {
