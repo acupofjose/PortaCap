@@ -70,8 +70,11 @@ impl PlayerView {
             Ok(folder) => tracing::info!(folder = %folder.display(), "NVIDIA files installed"),
             Err(error) => tracing::warn!(%error, "NVIDIA files not installed"),
         }
-        if let Some(folder) = self.nvidia_setup.finish(result) {
-            self.accept_nvidia_folder(folder, cx);
+        // A folder with a problem has already put that problem on the status line; the
+        // "installed" message must not replace it.
+        if let Some(folder) = self.nvidia_setup.finish(result)
+            && self.accept_nvidia_folder(folder, cx)
+        {
             self.show_status(if self.settings.frame_generation {
                 "NVIDIA frame generation installed"
             } else {
@@ -84,7 +87,9 @@ impl PlayerView {
     /// Uses the files downloaded earlier.
     pub(super) fn use_downloaded_nvidia_runtime(&mut self, cx: &mut Context<Self>) {
         match self.nvidia_setup.find_downloaded() {
-            Some(folder) => self.accept_nvidia_folder(folder, cx),
+            Some(folder) => {
+                self.accept_nvidia_folder(folder, cx);
+            }
             None => self.show_status("The downloaded NVIDIA files are no longer there"),
         }
     }

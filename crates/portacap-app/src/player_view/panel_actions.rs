@@ -274,13 +274,16 @@ impl PlayerView {
         .detach();
     }
 
-    /// Takes `folder` as the NVIDIA runtime folder if it holds the libraries.
-    pub(super) fn accept_nvidia_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        match platform::nvidia_folder_problem(&folder) {
-            Some(problem) => self.show_status(&problem),
+    /// Takes `folder` as the NVIDIA runtime folder if it holds the libraries. Returns whether
+    /// it was taken; if not, the status line already says why.
+    pub(super) fn accept_nvidia_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) -> bool {
+        let problem = platform::nvidia_folder_problem(&folder);
+        match &problem {
+            Some(problem) => self.show_status(problem),
             None => self.set_nvidia_folder(Some(folder), cx),
         }
         cx.notify();
+        problem.is_none()
     }
 
     fn set_nvidia_folder(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
