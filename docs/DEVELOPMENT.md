@@ -133,13 +133,9 @@ python3 scripts/third_party_licenses.py
 
 ## Continuous integration
 
-On GitHub, `.github/workflows/ci.yml` runs format, clippy and tests on Linux and on a
-GitHub-hosted Apple Silicon Mac, and bundles an ad-hoc signed app. A third job builds and
-tests on Windows and uploads the zip made by `packaging\windows\bundle.ps1` (D-018; see
-`docs/WINDOWS_TESTS.md`). It uses no secrets.
-
-Release builds run on Gitea Actions instead, which also publishes them to GitHub (see
-"Releasing").
+All checks and release builds run on Gitea Actions, which also publishes releases to GitHub
+(see "Releasing"). GitHub has no workflows, so pull requests opened there are not checked
+automatically (D-022).
 
 `.gitea/workflows/build.yml` runs these jobs:
 
@@ -202,9 +198,10 @@ Updates reads.
 Once, give the workflow a GitHub token:
 
 1. On GitHub: Settings > Developer settings > Personal access tokens > Fine-grained tokens.
-   Give it access to the PortaCap repository only, with the repository permissions
-   **Contents: Read and write** and **Workflows: Read and write** (GitHub refuses a push that
-   changes `.github/workflows` without the second).
+   Give it access to the PortaCap repository only, with the repository permission
+   **Contents: Read and write**. GitHub also asks for **Workflows: Read and write** for a push
+   that changes `.github/workflows`, which includes the first one after those files were
+   removed (D-022); once that has been published, the token no longer needs it.
 2. On Gitea: the repository's Settings > Actions > Secrets. Add the token under the name
    `RELEASE_GITHUB_TOKEN`. Replace it there when it expires.
 

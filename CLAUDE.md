@@ -98,4 +98,4 @@ pure goes there, with tests.
 - CI: `.gitea/workflows/build.yml` (Linux job for portable crates, `macos-arm64` and
   `windows-x64` self-hosted runners for the app and its downloads). A `v*` tag publishes a
   release to the public GitHub repository (`docs/DEVELOPMENT.md`, "Releasing"; script and
-  tests in `tools/release/`).
+  tests in `tools/release/`). GitHub has no workflows (D-022): do not add any.

@@ -303,8 +303,9 @@ How step one is built:
   parts are tested on any machine.
 - **Checks.** Cross-checked from a Mac with `cargo clippy --target x86_64-pc-windows-msvc`
   (gpui-pre's default `windows-manifest` feature needs `llvm-rc` on the Mac, from Homebrew's
-  `llvm`). GitHub Actions builds and tests on `windows-latest`. Since 2026-11-27 Gitea
-  Actions does too, on a self-hosted PC (label `windows-x64`).
+  `llvm`). GitHub Actions built and tested on `windows-latest` until it was removed on
+  2026-11-28 (D-022). Since 2026-11-27 Gitea Actions does so on a self-hosted PC (label
+  `windows-x64`).
 
 Step two, real capture (2026-11-24):
 
@@ -516,6 +517,9 @@ Step four, the rest (2026-11-27):
 - **Regenerated for every tag** (owner's rule): an earlier draft is never reused, so nothing
   committed after it is left out. The script checks that the tagged commit changes the file; it
   cannot check what the notes say.
+- **No GitHub Actions** (owner's choice, 2026-11-28): the GitHub workflow was removed, since
+  releases come from Gitea and its jobs run the same checks. Pull requests opened on GitHub are
+  no longer checked automatically.
 - **One secret:** a fine-grained GitHub token limited to this repository, stored in Gitea.
 - **One script, standard library only** (`tools/release/publish_release.py`, tested), so the
   runner needs no extra tool. It runs on the Mac runner, whose git is recent enough.

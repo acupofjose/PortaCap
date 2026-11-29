@@ -366,6 +366,14 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   volume. Tested on macOS 26 in dark mode with ad-hoc signed images: the window looked as
   intended, also with a second copy mounted. **Not checked:** light mode, macOS 15, a signed
   and notarized image, and a build on the Gitea runner.
+- 2026-11-28, **first release published from Gitea, and GitHub Actions removed** (D-022):
+  tag `v1.2.0` published the disk image and the Windows zip on Gitea and on GitHub, with the
+  written notes as the text of both. The released files were not downloaded or opened. The last
+  GitHub workflow run, on the released commit, passed on Linux and macOS and crashed in the
+  Windows tests with an access violation, during or just before
+  `a_menu_choice_reaches_the_player_when_nothing_had_the_focus`, with one test at a time. The
+  Windows job of the Gitea build passed. The crash is **unexplained**; Windows tests now run
+  only on the Gitea runner.
 - 2026-11-28, **one mode policy** (D-023, step 1): `capture_core::mode_policy` decides the
   mode and whether it is the saved one or automatic, and only an automatic session follows the
   HDMI input. A saved mode the device does not offer now counts as automatic, so the input is
