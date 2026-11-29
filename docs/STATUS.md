@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-28, mode policy, settings and player state (D-023); NVIDIA download from inside the app (Windows); iPad touch layout and icon.
+Last updated: 2026-11-29, iPad sound through the audio session (I2, part); mode policy, settings and player state (D-023); NVIDIA download from inside the app (Windows); iPad touch layout and icon.
 
 ## How this code was written
 
@@ -308,6 +308,34 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   (`ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon`) and `bundle-simulator.sh` runs `actool`
   itself. The Mac `.icns` came out byte-identical. Seen on the simulator's home screen;
   installed on the iPad.
+- 2026-11-29, **iPad sound** (I2, part): cpal's iOS backend reports a buffer range of 0 to 0
+  and refuses every fixed buffer size, which was the "requested stream configuration is not
+  supported" error; `audio-passthrough` now asks for no size there. The app sets up the audio
+  session itself (`capture-macos/src/audio_session.rs`: play and record, speaker and Bluetooth
+  A2DP output, 48 kHz, 5 ms I/O buffer), lists inputs from it and makes the matched input the
+  preferred one before cpal opens "Default Device". On every system, sound that piled up while
+  the output was opening is now dropped when playing starts: the first iPad output took 1.8 s
+  to open, and on the Mac the test tone now sits at 15–17 ms instead of about 41 ms (two runs,
+  no underruns). On the iPad (fake device, 10 s): session at 48 kHz with a 5.3 ms buffer, about
+  20 ms buffered, no underruns, and the user heard the tone. In the simulator 3 and 16
+  underruns in two 6 s runs (its sound goes through the Mac). The iPad's shortcut list no
+  longer offers full screen and quit, which GPUI ignores there. The Help entries (Check for
+  Updates, Report an Issue, licences, About) are not reachable on iPad at all: like the Mac,
+  it has no buttons for them in Settings, and unlike the Mac, no menu bar. **Not checked:** the capture stick's sound, headphones,
+  Bluetooth, unplugging, and interruptions such as calls or Siri (not handled yet).
+- 2026-11-28, **publishing releases to GitHub** (D-022): GitHub had no releases and no
+  workflow that made one. A `v*` tag on Gitea now publishes the disk image and the Windows zip
+  on Gitea and GitHub, and fails without Developer ID signing and notarization, or without
+  release notes rewritten in the tagged commit (`docs/releases/<tag>.md`), which become the
+  release text. Tested on the Mac: the release script against a stand-in GitHub and temporary
+  repositories, and the two signing steps with stand-in tools. The owner reports having added
+  the token to Gitea. **Not yet run:** the workflow itself, the token, and anything against the
+  real GitHub.
+- 2026-11-28, **styled disk image**: the Mac download now opens as a 660 × 400 window with a
+  drawn background, the app and the Applications link in fixed places, and the app icon on the
+  volume. Tested on macOS 26 in dark mode with ad-hoc signed images: the window looked as
+  intended, also with a second copy mounted. **Not checked:** light mode, macOS 15, a signed
+  and notarized image, and a build on the Gitea runner.
 - 2026-11-28, **one mode policy** (D-023, step 1): `capture_core::mode_policy` decides the
   mode and whether it is the saved one or automatic, and only an automatic session follows the
   HDMI input. A saved mode the device does not offer now counts as automatic, so the input is

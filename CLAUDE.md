@@ -25,6 +25,15 @@
 - Run without hardware: `PORTACAP_FAKE=normal cargo run -p portacap-app`
   (`30in60`, `black`, `disappear` also work). `PORTACAP_SMOKE=5` logs stats and quits.
 
+## Release notes
+
+**Rule: regenerate the release notes before every tag publish.** Do this even when
+`docs/releases/v<version>.md` already exists, such as an earlier draft or a retry of a failed
+release: write it again from the history as it is now, following `docs/releases/TEMPLATE.md`
+(summary of changes, bug fixes, platform changes, since the previous tag). Show the new notes
+to the user, and commit and tag only after they have read them. The tagged commit must change
+the notes file, or the release stops. Steps: `docs/DEVELOPMENT.md`, "Releasing".
+
 ## Crate map
 
 | Crate | Role | Dependencies |
@@ -86,4 +95,6 @@ pure goes there, with tests.
   simulator has no external cameras, so use the fake device). Without Xcode's Metal Toolchain
   add `--features portacap-app/runtime-shaders` (not for releases).
 - CI: `.gitea/workflows/build.yml` (Linux job for portable crates, `macos-arm64` and
-  `windows-x64` self-hosted runners for the app and its downloads).
+  `windows-x64` self-hosted runners for the app and its downloads). A `v*` tag publishes a
+  release to the public GitHub repository (`docs/DEVELOPMENT.md`, "Releasing"; script and
+  tests in `tools/release/`).

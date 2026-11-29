@@ -26,8 +26,8 @@ use gpui_kit::component::{
 };
 
 use crate::actions::{
-    CheckForUpdates, HAS_WINDOW_MENU_BAR, Quit, ReportIssue, SHORTCUT_HELP, ShowAbout,
-    ShowLicenses, ToggleFullScreen,
+    self, CheckForUpdates, HAS_WINDOW_MENU_BAR, Quit, ReportIssue, ShowAbout, ShowLicenses,
+    ToggleFullScreen,
 };
 use crate::help_text;
 use crate::nvidia_setup::NvidiaSetupView;
@@ -434,7 +434,7 @@ fn info_tab(
         sections.push(section(title, lines.iter().map(|line| text_line(line)).collect()));
     }
     let shortcuts =
-        SHORTCUT_HELP.iter().map(|(keys, meaning)| shortcut_line(keys, meaning, cx)).collect();
+        actions::shortcut_help().map(|(keys, meaning)| shortcut_line(keys, meaning, cx)).collect();
     sections.push(section("Shortcuts", shortcuts));
     sections
 }

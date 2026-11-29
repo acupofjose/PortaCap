@@ -122,10 +122,17 @@ and is never changed. While running, a new size read twice in a row restarts the
 
 Releases ship as a disk image (`.dmg`, since 2026-11-24; a `.zip` before). People expect to
 open an image and drag the app to Applications, and an app left in Downloads runs translocated
-from a random read-only path. `packaging/macos/make-dmg.sh` uses only `hdiutil`. Notarization
-is done twice (app, then image), because a ticket staples only to the exact file Apple checked:
-the stapled app keeps working offline once copied out, and the stapled image passes Gatekeeper
-when opened.
+from a random read-only path. `packaging/macos/make-dmg.sh` uses only tools every Mac has.
+
+The image's window is styled (since 2026-11-28) with a background drawn by
+`tools/dmg/make-background.swift` and a Finder layout saved once by `tools/dmg/make-layout.sh`.
+Both results are committed and copied into each image. Tools such as `create-dmg` arrange the
+window during the build by scripting Finder, which needs a desktop session and a permission
+prompt on the runner, and `dmgbuild` needs Python packages installed there.
+
+Notarization is done twice (app, then image), because a ticket staples only to the exact file
+Apple checked: the stapled app keeps working offline once copied out, and the stapled image
+passes Gatekeeper when opened.
 
 ## D-012 — Vendored GPUI 0.2.2 with one shader change, for sharp integer scaling
 
@@ -494,6 +501,26 @@ Step four, the rest (2026-11-27):
 - **Packaging:** `packaging/ios/bundle-simulator.sh` builds an ad-hoc-signed bundle for the
   simulator. The `runtime-shaders` feature compiles GPUI's shaders at launch, for Macs without
   Xcode's Metal Toolchain; release builds must not use it.
+
+## D-022 — GitHub releases are published from Gitea
+
+- **Problem** (found 2026-11-28): Check for Updates reads GitHub releases, but nothing made
+  any: the GitHub workflow only checks the code, and tags published a Gitea release with the
+  Mac app alone.
+- **We chose** (owner's choice): the Gitea workflow builds both downloads and publishes them to
+  GitHub, so the Apple signing key and notary login stay on the owner's Mac. The other way,
+  building releases on GitHub, needs both stored there as secrets.
+- **Written notes** (owner's request): each tag needs `docs/releases/<tag>.md` (summary, bug
+  fixes, platform changes), written by an agent before tagging and read by the owner. They are
+  the text of both releases; GitHub's generated list of commits is not used.
+- **Regenerated for every tag** (owner's rule): an earlier draft is never reused, so nothing
+  committed after it is left out. The script checks that the tagged commit changes the file; it
+  cannot check what the notes say.
+- **One secret:** a fine-grained GitHub token limited to this repository, stored in Gitea.
+- **One script, standard library only** (`tools/release/publish_release.py`, tested), so the
+  runner needs no extra tool. It runs on the Mac runner, whose git is recent enough.
+- **Safety:** a draft is filled and then published; a published release and an existing tag are
+  never changed; GitHub's `main` only moves forward.
 
 ## D-023 — One mode policy, then one settings truth, then a player state behind effects
 

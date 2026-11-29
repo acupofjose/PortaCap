@@ -159,11 +159,7 @@ fn build_input_stream(
     quirk: AudioQuirk,
     mut producer: Producer<StereoFrame>,
 ) -> Result<(Stream, u32), AudioError> {
-    let device = host
-        .input_devices()
-        .map_err(AudioError::backend)?
-        .find(|device| device.name().is_ok_and(|name| name == device_name))
-        .ok_or_else(|| AudioError::InputNotFound(device_name.to_string()))?;
+    let device = find_input_device(host, device_name)?;
     let supported = device.default_input_config().map_err(AudioError::backend)?;
     let channels = usize::from(supported.channels());
     // A zero-channel config would make the chunking below panic inside the audio
@@ -216,6 +212,23 @@ fn build_input_stream(
     }
     .map_err(AudioError::backend)?;
     Ok((stream, real_rate_hz))
+}
+
+/// The input called `device_name`.
+#[cfg(not(target_os = "ios"))]
+fn find_input_device(host: &cpal::Host, device_name: &str) -> Result<cpal::Device, AudioError> {
+    host.input_devices()
+        .map_err(AudioError::backend)?
+        .find(|device| device.name().is_ok_and(|name| name == device_name))
+        .ok_or_else(|| AudioError::InputNotFound(device_name.to_string()))
+}
+
+/// On iPadOS cpal offers one input, "Default Device": whichever input the audio session
+/// prefers. The app makes `device_name` the preferred input before audio starts
+/// (`capture_macos::prefer_audio_input`), so the name is only used in messages here.
+#[cfg(target_os = "ios")]
+fn find_input_device(host: &cpal::Host, device_name: &str) -> Result<cpal::Device, AudioError> {
+    host.default_input_device().ok_or_else(|| AudioError::InputNotFound(device_name.to_string()))
 }
 
 /// Opens the default output. Its callback pulls from the ring, resamples with drift
@@ -283,8 +296,10 @@ impl OutputRenderer {
         self.drift.set_target(self.control.target_fill_frames());
         self.gain.set(self.control.volume(), self.control.is_muted());
 
-        if self.is_buffering && fill >= self.drift.target_fill_frames() {
+        let target = self.drift.target_fill_frames();
+        if self.is_buffering && fill >= target {
             self.is_buffering = false;
+            self.skip_frames(fill - target);
         }
         if !self.is_buffering {
             self.resampler.set_correction(self.drift.update(fill));
@@ -300,6 +315,19 @@ impl OutputRenderer {
                 // Mono output: mix both channels.
                 output_frame[0] = f32::midpoint(left, right);
             }
+        }
+    }
+
+    /// Throws away the `count` oldest frames. Done once when playing starts or resumes:
+    /// sound that piled up while the output was still opening (on iPadOS the first output can
+    /// take seconds) would otherwise play late, and the drift correction only drains it over
+    /// many seconds. Reading a chunk does not allocate.
+    fn skip_frames(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        if let Ok(chunk) = self.consumer.read_chunk(count) {
+            chunk.commit_all();
         }
     }
 
@@ -345,12 +373,37 @@ fn spawn_tone_feeder(
     Ok((keep_running, feeder))
 }
 
-/// Our preferred callback size, clamped to what the device allows.
+/// Our preferred callback size, clamped to what the device allows. A range of 0 to 0 is what
+/// cpal's iOS backend reports: it takes no fixed size at all and refuses every stream that
+/// asks for one ("The requested stream configuration is not supported"). There the audio
+/// session sets the buffer length instead (`capture_macos::configure_audio_session`).
 fn preferred_buffer_size(supported: &SupportedBufferSize) -> BufferSize {
     match supported {
+        SupportedBufferSize::Range { max: 0, .. } | SupportedBufferSize::Unknown => {
+            BufferSize::Default
+        }
         SupportedBufferSize::Range { min, max } => {
             BufferSize::Fixed(PREFERRED_CALLBACK_FRAMES.clamp(*min, *max))
         }
-        SupportedBufferSize::Unknown => BufferSize::Default,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_range_gets_our_size_within_it() {
+        let range = SupportedBufferSize::Range { min: 64, max: 4096 };
+        assert_eq!(preferred_buffer_size(&range), BufferSize::Fixed(PREFERRED_CALLBACK_FRAMES));
+        let small = SupportedBufferSize::Range { min: 512, max: 4096 };
+        assert_eq!(preferred_buffer_size(&small), BufferSize::Fixed(512));
+    }
+
+    #[test]
+    fn no_size_is_asked_for_when_none_can_be_chosen() {
+        let ios = SupportedBufferSize::Range { min: 0, max: 0 };
+        assert_eq!(preferred_buffer_size(&ios), BufferSize::Default);
+        assert_eq!(preferred_buffer_size(&SupportedBufferSize::Unknown), BufferSize::Default);
     }
 }

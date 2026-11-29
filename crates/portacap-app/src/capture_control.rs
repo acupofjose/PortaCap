@@ -119,7 +119,7 @@ pub fn start_audio(
     let (source, input_name) = if is_fake {
         (AudioSource::TestTone, "test tone".to_string())
     } else {
-        let names = audio_passthrough::input_device_names();
+        let names = platform::audio_input_names();
         let Some(index) = find_matching_audio_device(&device.name, &names, preferred_input) else {
             tracing::warn!(device = %device.name, inputs = ?names, "no audio input matches this device");
             let problem = Some(NO_AUDIO_INPUT_PROBLEM.into());
@@ -128,7 +128,14 @@ pub fn start_audio(
         let name = names[index].clone();
         (AudioSource::Device { name: name.clone(), quirk }, name)
     };
-    match audio_passthrough::start_passthrough(source, control) {
+    let prepared = match &source {
+        AudioSource::Device { name, .. } => platform::prepare_audio(Some(name)),
+        AudioSource::TestTone => platform::prepare_audio(None),
+    };
+    let started = prepared.and_then(|()| {
+        audio_passthrough::start_passthrough(source, control).map_err(|error| error.to_string())
+    });
+    match started {
         Ok(passthrough) => {
             let description = Some(passthrough.description().to_string());
             let facts =
@@ -137,7 +144,7 @@ pub fn start_audio(
         }
         Err(error) => {
             tracing::warn!(%error, input = %input_name, "audio passthrough failed");
-            let problem = Some(error.to_string());
+            let problem = Some(error);
             (AudioFacts { input_name: Some(input_name), quirk, description: None, problem }, None)
         }
     }
@@ -145,7 +152,7 @@ pub fn start_audio(
 
 /// The input after `current` in the list of audio inputs, wrapping around.
 pub fn next_audio_input(current: Option<&str>) -> Option<String> {
-    let names = audio_passthrough::input_device_names();
+    let names = platform::audio_input_names();
     if names.is_empty() {
         return None;
     }
