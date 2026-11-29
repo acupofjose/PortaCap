@@ -210,8 +210,9 @@ Once, give the workflow a GitHub token:
 
 For each release:
 
-1. Set `version` under `[workspace.package]` in the root `Cargo.toml`, then update
-   `Cargo.lock` and the licence lists:
+1. Set `version` under `[workspace.package]` in the root `Cargo.toml`, and `MARKETING_VERSION`
+   (twice) in `packaging/ios/PortaCap.xcodeproj/project.pbxproj`, then update `Cargo.lock` and
+   the licence lists:
 
    ```sh
    cargo update --workspace
