@@ -521,3 +521,43 @@ Step four, the rest (2026-11-27):
   runner needs no extra tool. It runs on the Mac runner, whose git is recent enough.
 - **Safety:** a draft is filled and then published; a published release and an existing tag are
   never changed; GitHub's `main` only moves forward.
+
+## D-023 — One mode policy, then one settings truth, then a player state behind effects
+
+An architecture review (2026-11-28) found the player's logic spread across `PlayerView` and
+five `impl PlayerView` files, with real bugs where the pieces meet. The owner chose to deepen
+it in three steps, each its own change, from the bottom up:
+
+1. **Mode policy** (`capture_core::mode_policy`, done 2026-11-28). One call,
+   `decide_mode(modes, preferences, input_resolution)`, returns the mode and its **choice
+   source**: `Saved` (the saved mode, which the device offers) or `Automatic`. Only an
+   automatic session follows the HDMI input (`mode_for_new_input`). Before, five places built
+   the choice and three of them worked out "picked by hand?" from the settings alone.
+   - **A saved mode the device does not offer gives an automatic choice** (owner's choice),
+     and the saved mode stays in the settings, so the lock returns when the device offers it
+     again. Before, negotiation ignored it but input following still treated the session as
+     hand-picked, so it never followed the input, against D-009.
+   - **No override source.** A picked mode was passed past negotiation as an override, but
+     every pick is saved first, so the policy finds it as the saved mode. Removed.
+   - **`V` steps through the resolutions the selects list** and locks like a pick (D-019),
+     instead of stepping through the raw mode list.
+2. **Settings as the only truth** (done 2026-11-28). Volume, mute, A/V offset, scaling,
+   aspect and the stats switch live only in `Settings`; setters there keep the limits (the
+   A/V offset is now also clamped when a hand-edited file loads). Changes are pushed one way
+   to the video view (`set_picture_fit`) and the audio, and nothing copies them back. A change
+   is written at once after a quiet spell, otherwise by the tick at most every 500 ms
+   (`SaveSchedule`), and always on close. Scaling and aspect are typed in memory and stay
+   labels in the file, so old files load unchanged.
+3. **Player state** (done 2026-11-28, `player_state.rs`). A module with no GPUI and no
+   platform types takes every input as a command, with the current time passed in, and
+   returns effects (start, stop, restart audio, read the HDMI input, save, pass values to the
+   video view and the audio). `PlayerView` runs the effects and draws; the handles that keep a
+   session running stay with it, by session id. Every finished background job carries that
+   id, so a stale result is thrown away and its handles are dropped off the UI thread. Keys
+   and the settings sheet send the same commands, and the state always sets a status
+   message; the window does not draw it while the settings sheet is open, which shows the
+   value itself (owner's choice). The window-only parts stay in the view: pointer hiding,
+   the sheet, menus, window size tracking and NVIDIA's download.
+
+**Why this order:** the player state uses the mode policy and the settings. Making those deep
+first means it calls them instead of absorbing their rules.

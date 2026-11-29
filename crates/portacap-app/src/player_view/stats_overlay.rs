@@ -13,6 +13,7 @@ use gpui::{
 
 use super::PlayerView;
 use crate::overlays;
+use crate::player_state::Command;
 use crate::settings::OverlayOffset;
 
 /// A drag of the stats overlay in progress.
@@ -31,7 +32,7 @@ impl PlayerView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if !self.show_stats {
+        if !self.state.settings().show_stats {
             return None;
         }
         let offset = self.stats_offset_in(window);
@@ -64,23 +65,22 @@ impl PlayerView {
         let Some(drag) = self.overlay_drag else { return };
         // The button was let go outside the window, where no mouse-up reached us.
         if event.pressed_button != Some(MouseButton::Left) {
-            self.finish_overlay_drag();
-            cx.notify();
+            self.finish_overlay_drag(cx);
             return;
         }
         let delta = event.position - drag.start_mouse;
         let (area_width, area_height) = self.picture_area_size(window);
-        self.settings.stats_overlay = drag
+        let offset = drag
             .start_offset
             .dragged(f32::from(delta.x), f32::from(delta.y))
             .clamped(area_width, area_height);
-        cx.notify();
+        self.send(Command::MoveStatsOverlay(offset), cx);
     }
 
     /// Ends a drag and saves where the box was dropped.
-    pub(super) fn finish_overlay_drag(&mut self) {
+    pub(super) fn finish_overlay_drag(&mut self, cx: &mut Context<Self>) {
         if self.overlay_drag.take().is_some() {
-            self.settings.save();
+            self.send(Command::FinishStatsOverlayMove, cx);
         }
     }
 
@@ -101,7 +101,7 @@ impl PlayerView {
     /// The saved position, kept inside the picture area as it is now.
     fn stats_offset_in(&self, window: &Window) -> OverlayOffset {
         let (area_width, area_height) = self.picture_area_size(window);
-        self.settings.stats_overlay.clamped(area_width, area_height)
+        self.state.settings().stats_overlay.clamped(area_width, area_height)
     }
 
     /// Width and height of the picture area: the window minus the title and status bars.

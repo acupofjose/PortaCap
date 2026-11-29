@@ -66,7 +66,7 @@ fn is_player_focused(player: &TestPlayer, cx: &mut TestAppContext) -> bool {
 }
 
 fn is_status_bar_shown(player: &TestPlayer, cx: &mut TestAppContext) -> bool {
-    update(player, cx, |view, _, _| view.settings.show_status_bar)
+    update(player, cx, |view, _, _| view.state.settings().show_status_bar)
 }
 
 fn is_full_screen(player: &TestPlayer, cx: &mut TestAppContext) -> bool {

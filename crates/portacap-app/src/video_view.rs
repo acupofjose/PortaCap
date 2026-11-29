@@ -49,10 +49,10 @@ pub struct VideoView {
     has_warned_about_format: bool,
     /// When a new frame was last taken from the mailbox.
     last_new_frame_at: Option<Instant>,
-    /// How the picture is fitted into the window.
-    pub scaling_mode: ScalingMode,
-    /// Forced picture shape, if any.
-    pub aspect_override: AspectOverride,
+    /// How the picture is fitted into the window; a copy of the setting (D-023).
+    scaling_mode: ScalingMode,
+    /// Forced picture shape, if any; a copy of the setting.
+    aspect_override: AspectOverride,
     /// Height in logical pixels the title bar and status bar take from the window. The picture
     /// is placed in what is left, so integer and 1:1 scaling stay exact.
     pub reserved_height: f32,
@@ -101,6 +101,13 @@ impl VideoView {
         }
         // Drain anything still in the slot from the old source.
         let _ = self.frames.take();
+    }
+
+    /// Fits the picture with `scaling_mode` and `aspect_override` from now on. The settings
+    /// own these values; this view only draws with them.
+    pub fn set_picture_fit(&mut self, scaling_mode: ScalingMode, aspect_override: AspectOverride) {
+        self.scaling_mode = scaling_mode;
+        self.aspect_override = aspect_override;
     }
 
     /// Turns frame generation on or off, made by the NVIDIA card when `nvidia_folder` holds

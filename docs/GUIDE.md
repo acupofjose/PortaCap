@@ -22,7 +22,7 @@
 | `,` or `⌘,` | settings sheet: video, picture, audio, and an Info tab with details and shortcuts |
 | `S` / `A` | next scaling mode / aspect override |
 | `D` | next capture device |
-| `V` / `⇧V` | next video mode (remembered per model) / back to automatic |
+| `V` / `⇧V` | next resolution (remembered per model) / back to automatic |
 | `M`, `↑`, `↓` | mute, volume |
 | `[` / `]` | audio earlier / later |
 | `⇧A` | next audio input (remembered per device) |
@@ -54,7 +54,12 @@ missing from a list belongs to another combination: pick the resolution first, t
 then the codec. Switch **Choose automatically** back on (or press `⇧V`) to let PortaCap pick
 again; switching it off keeps the mode in use.
 
-`V` still steps through the device's modes one by one, each at its fastest rate.
+`V` steps to the next resolution in the list and turns automatic off, as picking it does; the
+refresh rate and codec stay where the device offers them.
+
+If the device no longer offers the mode you picked (after a firmware update, or on another
+port), PortaCap chooses automatically and follows the HDMI input until it does again; your
+choice stays remembered.
 
 ## In-between pictures (experimental, Windows)
 

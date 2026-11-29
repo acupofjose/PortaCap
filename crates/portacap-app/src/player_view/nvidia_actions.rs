@@ -9,6 +9,7 @@ use nvidia_frame_generation::{InstallError, LICENCE_PAGES};
 
 use super::PlayerView;
 use crate::platform;
+use crate::player_state::Command;
 
 /// How often the sheet is redrawn to show how far a download is.
 const PROGRESS_REFRESH: Duration = Duration::from_millis(200);
@@ -70,22 +71,28 @@ impl PlayerView {
             Ok(folder) => tracing::info!(folder = %folder.display(), "NVIDIA files installed"),
             Err(error) => tracing::warn!(%error, "NVIDIA files not installed"),
         }
-        if let Some(folder) = self.nvidia_setup.finish(result) {
-            self.accept_nvidia_folder(folder, cx);
-            self.show_status(if self.settings.frame_generation {
+        // A folder with a problem has already put that problem on the status line; the
+        // "installed" message must not replace it.
+        if let Some(folder) = self.nvidia_setup.finish(result)
+            && self.accept_nvidia_folder(folder, cx)
+        {
+            let text = if self.state.settings().frame_generation {
                 "NVIDIA frame generation installed"
             } else {
                 "NVIDIA files installed; switch In-between pictures on to use them"
-            });
+            };
+            self.send(Command::ShowStatus(text.into()), cx);
         }
         cx.notify();
     }
 
     /// Uses the files downloaded earlier.
     pub(super) fn use_downloaded_nvidia_runtime(&mut self, cx: &mut Context<Self>) {
-        match self.nvidia_setup.find_downloaded() {
-            Some(folder) => self.accept_nvidia_folder(folder, cx),
-            None => self.show_status("The downloaded NVIDIA files are no longer there"),
+        if let Some(folder) = self.nvidia_setup.find_downloaded() {
+            self.accept_nvidia_folder(folder, cx);
+        } else {
+            let text = "The downloaded NVIDIA files are no longer there";
+            self.send(Command::ShowStatus(text.into()), cx);
         }
     }
 }

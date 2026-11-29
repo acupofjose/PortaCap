@@ -1,18 +1,18 @@
 //! What the settings sheet's buttons do, and the data they are drawn from.
 //!
-//! Kept apart from `player_view.rs` so that file stays about the window itself.
-//! The keyboard shortcuts and the panel share these methods, so a device or
-//! mode switch behaves the same however it was asked for.
+//! Kept apart from `player_view.rs` so that file stays about the window itself. A click
+//! becomes the same command for the player state as the matching key, so a device or mode
+//! switch behaves the same however it was asked for.
 
 use std::path::PathBuf;
 
-use capture_core::{ModeChange, ModeChoice, ModeOptions, apply_mode_change, mode_summary};
+use capture_core::ModeOptions;
 use gpui::{App, Context, PathPromptOptions};
 
 use super::PlayerView;
 use crate::nvidia_setup::NvidiaSetupView;
 use crate::platform;
-use crate::settings::SavedModeSetting;
+use crate::player_state::Command;
 use crate::settings_sheet::{DeviceRow, PanelAction, PanelData};
 
 impl PlayerView {
@@ -28,44 +28,43 @@ impl PlayerView {
     /// Like [`Self::panel_data`], with the audio input list given (tests supply their own).
     pub(super) fn panel_data_with_audio(&self, audio_inputs: Vec<String>, cx: &App) -> PanelData {
         let video = self.video_view.read(cx);
-        let active = self.active.as_ref();
+        let session = self.state.session();
+        let settings = self.state.settings();
         PanelData {
             devices: self
-                .devices
+                .state
+                .devices()
                 .iter()
                 .map(|device| DeviceRow {
                     unique_id: device.unique_id.clone(),
                     label: device.menu_label(),
                 })
                 .collect(),
-            active_device_id: active.map(|active| active.device.unique_id.clone()),
-            mode_options: active
-                .and_then(|active| ModeOptions::for_choice(&active.modes, &active.choice)),
-            is_starting: self.is_starting,
-            has_saved_mode: active.is_some_and(|active| {
-                self.settings.saved_modes.contains_key(&active.device.model_id)
-            }),
+            active_device_id: session.map(|facts| facts.device.unique_id.clone()),
+            mode_options: session
+                .and_then(|facts| ModeOptions::for_choice(&facts.modes, &facts.choice)),
+            is_starting: self.state.is_starting(),
+            // A saved mode the device does not offer leaves the mode automatic (D-023).
+            has_saved_mode: self.state.has_saved_mode(),
             audio_inputs,
-            active_audio_input: active.and_then(|active| active.audio.input_name.clone()),
-            is_audio_input_pinned: active.is_some_and(|active| {
-                self.settings.audio_pairings.contains_key(&active.device.name)
-            }),
-            scaling: video.scaling_mode,
-            aspect: video.aspect_override,
-            allow_compressed_modes: self.settings.allow_compressed_modes,
-            refresh_ceiling_hz: self.settings.display_refresh_hz,
-            frame_generation: self.settings.frame_generation,
-            nvidia_runtime_folder: self
-                .settings
+            active_audio_input: session.and_then(|facts| facts.audio.input_name.clone()),
+            is_audio_input_pinned: session
+                .is_some_and(|facts| settings.audio_pairings.contains_key(&facts.device.name)),
+            scaling: settings.scaling_mode,
+            aspect: settings.aspect_override,
+            allow_compressed_modes: settings.allow_compressed_modes,
+            refresh_ceiling_hz: settings.display_refresh_hz,
+            frame_generation: settings.frame_generation,
+            nvidia_runtime_folder: settings
                 .nvidia_runtime_folder
                 .as_ref()
                 .map(|folder| folder.display().to_string()),
             frame_generation_failure: video.frame_generation_failure().map(str::to_string),
-            volume_percent: (self.audio_control.volume() * 100.0).round() as u32,
-            is_muted: self.audio_control.is_muted(),
-            av_offset_ms: self.audio_control.av_offset_ms(),
-            show_stats: self.show_stats,
-            show_status_bar: self.settings.show_status_bar,
+            volume_percent: (settings.volume * 100.0).round() as u32,
+            is_muted: settings.is_muted,
+            av_offset_ms: settings.av_offset_ms,
+            show_stats: settings.show_stats,
+            show_status_bar: settings.show_status_bar,
             details: self.detail_sections(),
             nvidia_setup: self.nvidia_setup_view(),
         }
@@ -74,186 +73,50 @@ impl PlayerView {
     /// The NVIDIA download area, shown while no folder of NVIDIA's files is in use.
     fn nvidia_setup_view(&self) -> Option<NvidiaSetupView> {
         let is_wanted = platform::CAN_MIX_PICTURES
-            && (self.settings.nvidia_runtime_folder.is_none() || self.nvidia_setup.is_installing());
+            && (self.state.settings().nvidia_runtime_folder.is_none()
+                || self.nvidia_setup.is_installing());
         is_wanted.then(|| self.nvidia_setup.view())
     }
 
     /// Carries out one click in the settings sheet.
     pub(crate) fn apply_panel_action(&mut self, action: PanelAction, cx: &mut Context<Self>) {
-        match action {
-            PanelAction::SelectDevice(unique_id) => self.select_device(&unique_id, cx),
-            PanelAction::RefreshDevices => self.refresh_devices(cx),
-            PanelAction::ChangeMode(change) => self.change_mode(change, cx),
-            PanelAction::SetAutomaticMode(true) => self.use_automatic_mode(cx),
-            PanelAction::SetAutomaticMode(false) => self.keep_current_mode(cx),
-            PanelAction::SelectAudioInput(name) => self.select_audio_input(name, cx),
-            PanelAction::SetScaling(mode) => self.set_scaling(mode, cx),
-            PanelAction::SetAspect(aspect) => self.set_aspect(aspect, cx),
-            PanelAction::ToggleCompressedModes => self.toggle_compressed_modes(cx),
-            PanelAction::SetRefreshCeiling(hz) => self.set_refresh_ceiling(hz, cx),
-            PanelAction::ToggleFrameGeneration => self.toggle_frame_generation(cx),
-            PanelAction::ChooseNvidiaFolder => Self::choose_nvidia_folder(cx),
-            PanelAction::ForgetNvidiaFolder => self.set_nvidia_folder(None, cx),
-            PanelAction::OpenNvidiaLicence(index) => Self::open_nvidia_licence(index, cx),
-            PanelAction::ToggleNvidiaLicenceAccepted => {
-                self.nvidia_setup.toggle_licence_accepted();
+        let command = match action {
+            PanelAction::SelectDevice(unique_id) => Command::SelectDevice(unique_id),
+            PanelAction::ChangeMode(change) => Command::ChangeMode(change),
+            PanelAction::SetAutomaticMode(is_on) => Command::SetAutomaticMode(is_on),
+            PanelAction::SelectAudioInput(name) => Command::SelectAudioInput(name),
+            PanelAction::SetScaling(mode) => Command::SetScaling(mode),
+            PanelAction::SetAspect(aspect) => Command::SetAspect(aspect),
+            PanelAction::ToggleCompressedModes => Command::ToggleCompressedModes,
+            PanelAction::SetRefreshCeiling(hz) => Command::SetRefreshCeiling(hz),
+            PanelAction::ToggleFrameGeneration => Command::ToggleFrameGeneration,
+            PanelAction::ForgetNvidiaFolder => Command::SetNvidiaFolder(None),
+            PanelAction::ToggleMute => Command::ToggleMute,
+            PanelAction::ChangeVolume(step) => Command::ChangeVolume(step),
+            PanelAction::ChangeAvOffset(step_ms) => Command::ChangeAvOffset(step_ms),
+            PanelAction::ToggleStats => Command::ToggleStats,
+            PanelAction::ToggleStatusBar => Command::ToggleStatusBar,
+            action => {
+                self.apply_window_action(&action, cx);
+                cx.notify();
+                return;
             }
+        };
+        self.send(command, cx);
+    }
+
+    /// The clicks only the window can carry out: device listing and NVIDIA's files.
+    fn apply_window_action(&mut self, action: &PanelAction, cx: &mut Context<Self>) {
+        match action {
+            PanelAction::RefreshDevices => self.refresh_devices(cx),
+            PanelAction::ChooseNvidiaFolder => Self::choose_nvidia_folder(cx),
+            PanelAction::OpenNvidiaLicence(index) => Self::open_nvidia_licence(*index, cx),
+            PanelAction::ToggleNvidiaLicenceAccepted => self.nvidia_setup.toggle_licence_accepted(),
             PanelAction::DownloadNvidiaRuntime => self.download_nvidia_runtime(cx),
             PanelAction::CancelNvidiaDownload => self.nvidia_setup.cancel(),
             PanelAction::UseDownloadedNvidiaRuntime => self.use_downloaded_nvidia_runtime(cx),
-            PanelAction::ToggleMute => self.toggle_mute_now(cx),
-            PanelAction::ChangeVolume(step) => self.change_volume(step.clamp(-1.0, 1.0), cx),
-            PanelAction::ChangeAvOffset(step_ms) => self.change_av_offset(step_ms, cx),
-            PanelAction::ToggleStats => {
-                self.show_stats = !self.show_stats;
-                self.save_view_settings(cx);
-            }
-            PanelAction::ToggleStatusBar => self.toggle_status_bar_now(),
+            _ => {}
         }
-        cx.notify();
-    }
-
-    /// Switches capture to the device with `unique_id`.
-    pub(super) fn select_device(&mut self, unique_id: &str, cx: &mut Context<Self>) {
-        let already_active =
-            self.active.as_ref().is_some_and(|active| active.device.unique_id == unique_id);
-        if self.is_starting || already_active {
-            return;
-        }
-        let Some(device) =
-            self.devices.iter().find(|device| device.unique_id == unique_id).cloned()
-        else {
-            self.show_status("That device is no longer connected");
-            return;
-        };
-        self.show_status(&format!("Switching to {}", device.name));
-        self.remember_preferred_device(&device);
-        self.start_device(device, None, cx);
-    }
-
-    /// Locks the mode at `index` of the active device's list, at its fastest rate.
-    pub(super) fn select_mode(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(mode) = self.active.as_ref().and_then(|active| active.modes.get(index)) else {
-            return;
-        };
-        // Use the fastest rate of that mode; the user can tell from the stats.
-        let Some(frame_rate) =
-            mode.frame_rate_ranges.iter().copied().max_by(|a, b| a.max_fps.total_cmp(&b.max_fps))
-        else {
-            return;
-        };
-        let choice = ModeChoice { mode: mode.clone(), frame_rate };
-        self.lock_mode(choice, cx);
-    }
-
-    /// Locks the mode that differs from the one in use by `change`.
-    fn change_mode(&mut self, change: ModeChange, cx: &mut Context<Self>) {
-        let Some(active) = self.active.as_ref() else { return };
-        let Some(choice) = apply_mode_change(&active.modes, &active.choice, change) else {
-            return;
-        };
-        self.lock_mode(choice, cx);
-    }
-
-    /// Turns automatic selection off without changing the picture: locks the mode in use.
-    fn keep_current_mode(&mut self, cx: &mut Context<Self>) {
-        let Some(choice) = self.active.as_ref().map(|active| active.choice.clone()) else {
-            return;
-        };
-        self.lock_mode(choice, cx);
-    }
-
-    /// Remembers `choice` for this device model and captures in it, restarting only if it is
-    /// not the mode already in use.
-    fn lock_mode(&mut self, choice: ModeChoice, cx: &mut Context<Self>) {
-        let Some(active) = self.active.as_ref() else { return };
-        if self.is_starting {
-            return;
-        }
-        let is_in_use = active.choice == choice;
-        self.settings.saved_modes.insert(
-            active.device.model_id.clone(),
-            SavedModeSetting {
-                width: choice.mode.width,
-                height: choice.mode.height,
-                pixel_format: choice.mode.pixel_format.as_text(),
-                fps: choice.requested_fps(),
-            },
-        );
-        self.settings.save();
-        self.show_status(&format!("Mode: {}", mode_summary(&choice.mode, choice.requested_fps())));
-        if !is_in_use {
-            self.restart_active(Some(choice), cx);
-        }
-    }
-
-    /// Forgets the hand-picked mode so negotiation chooses again.
-    pub(super) fn use_automatic_mode(&mut self, cx: &mut Context<Self>) {
-        let Some(model_id) = self.active.as_ref().map(|active| active.device.model_id.clone())
-        else {
-            return;
-        };
-        self.settings.saved_modes.remove(&model_id);
-        self.settings.save();
-        self.show_status("Mode: automatic");
-        self.restart_active(None, cx);
-    }
-
-    /// Uses `input_name` for audio, or goes back to matching by name when it is `None`.
-    pub(super) fn select_audio_input(
-        &mut self,
-        input_name: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(active) = self.active.as_ref() else { return };
-        if let Some(name) = &input_name {
-            self.settings.audio_pairings.insert(active.device.name.clone(), name.clone());
-            self.show_status(&format!("Audio input: {name}"));
-        } else {
-            self.settings.audio_pairings.remove(&active.device.name);
-            self.show_status("Audio input: automatic");
-        }
-        self.settings.save();
-        self.restart_audio(input_name, cx);
-    }
-
-    fn set_scaling(&mut self, mode: display_geometry::ScalingMode, cx: &mut Context<Self>) {
-        self.video_view.update(cx, |video, cx| {
-            video.scaling_mode = mode;
-            cx.notify();
-        });
-        self.save_view_settings(cx);
-    }
-
-    fn set_aspect(&mut self, aspect: display_geometry::AspectOverride, cx: &mut Context<Self>) {
-        self.video_view.update(cx, |video, cx| {
-            video.aspect_override = aspect;
-            cx.notify();
-        });
-        self.save_view_settings(cx);
-    }
-
-    /// Both negotiation settings only matter when a mode is chosen, so the
-    /// active device restarts to apply them (a hand-picked mode still wins).
-    fn toggle_compressed_modes(&mut self, cx: &mut Context<Self>) {
-        self.settings.allow_compressed_modes = !self.settings.allow_compressed_modes;
-        self.settings.save();
-        self.restart_active_if_automatic(cx);
-    }
-
-    fn set_refresh_ceiling(&mut self, hz: f64, cx: &mut Context<Self>) {
-        if (self.settings.display_refresh_hz - hz).abs() < f64::EPSILON {
-            return;
-        }
-        self.settings.display_refresh_hz = hz;
-        self.settings.save();
-        self.restart_active_if_automatic(cx);
-    }
-
-    fn toggle_frame_generation(&mut self, cx: &mut Context<Self>) {
-        self.settings.frame_generation = !self.settings.frame_generation;
-        self.settings.save();
-        self.apply_frame_generation(cx);
     }
 
     /// Asks for the NVIDIA runtime folder with the system's folder dialog.
@@ -274,45 +137,17 @@ impl PlayerView {
         .detach();
     }
 
-    /// Takes `folder` as the NVIDIA runtime folder if it holds the libraries.
-    pub(super) fn accept_nvidia_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        match platform::nvidia_folder_problem(&folder) {
-            Some(problem) => self.show_status(&problem),
-            None => self.set_nvidia_folder(Some(folder), cx),
-        }
-        cx.notify();
-    }
-
-    fn set_nvidia_folder(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
-        self.settings.nvidia_runtime_folder = folder;
-        self.settings.save();
-        self.apply_frame_generation(cx);
-    }
-
-    /// Passes the frame generation settings on to the video view.
-    fn apply_frame_generation(&mut self, cx: &mut Context<Self>) {
-        let is_on = self.settings.frame_generation;
-        let folder = self.settings.nvidia_runtime_folder.clone();
-        self.video_view.update(cx, |video, cx| {
-            video.set_frame_generation(is_on, folder.as_deref());
-            cx.notify();
-        });
-    }
-
-    fn restart_active_if_automatic(&mut self, cx: &mut Context<Self>) {
-        let has_saved_mode = self
-            .active
-            .as_ref()
-            .is_some_and(|active| self.settings.saved_modes.contains_key(&active.device.model_id));
-        if !has_saved_mode && !self.is_starting {
-            self.restart_active(None, cx);
-        }
-    }
-
-    fn toggle_mute_now(&mut self, cx: &mut Context<Self>) {
-        let is_muted = !self.audio_control.is_muted();
-        self.audio_control.set_muted(is_muted);
-        self.save_view_settings(cx);
+    /// Takes `folder` as the NVIDIA runtime folder if it holds the libraries. Returns whether
+    /// it was taken; if not, the status line already says why.
+    pub(super) fn accept_nvidia_folder(&mut self, folder: PathBuf, cx: &mut Context<Self>) -> bool {
+        let problem = platform::nvidia_folder_problem(&folder);
+        let is_accepted = problem.is_none();
+        let command = match problem {
+            Some(problem) => Command::ShowStatus(problem),
+            None => Command::SetNvidiaFolder(Some(folder)),
+        };
+        self.send(command, cx);
+        is_accepted
     }
 }
 
@@ -321,15 +156,16 @@ pub(super) mod tests {
     use std::path::{Path, PathBuf};
 
     use crate::platform::FAKE_DEVICE_ID;
-    use capture_core::FourCc;
     use display_geometry::{AspectOverride, ScalingMode};
     use fake_capture::Scenario;
     use gpui::{AppContext, Entity, TestAppContext, VisualTestContext, Window, WindowHandle};
     use gpui_kit::base::Root;
 
     use super::*;
+    use crate::settings::SavedModeSetting;
     use crate::settings::Settings;
     use crate::settings_sheet::SettingsTab;
+    use std::time::Duration;
 
     /// A player view inside gpui-kit's root view, as `main` opens it, so sheets can be shown.
     pub(in crate::player_view) struct TestPlayer {
@@ -364,6 +200,8 @@ pub(super) mod tests {
                 // redraw can take longer than the gap between frames, and then
                 // `run_until_parked` would never return (seen on Windows).
                 player.wake_video = futures::channel::mpsc::unbounded().0;
+                // Every change is written at once, so a test can read the file right after it.
+                player.state.set_save_interval(Duration::ZERO);
                 player
             });
             view = Some(player.clone());
@@ -435,8 +273,8 @@ pub(super) mod tests {
         click(&player, cx, PanelAction::SelectDevice(second_id.clone()));
         let (active_id, last_id) = read(&player, cx, |view, _| {
             (
-                view.active.as_ref().map(|active| active.device.unique_id.clone()),
-                view.settings.last_device_id.clone(),
+                view.state.session().map(|facts| facts.device.unique_id.clone()),
+                view.state.settings().last_device_id.clone(),
             )
         });
         assert_eq!(active_id.as_deref(), Some(second_id.as_str()));
@@ -453,53 +291,6 @@ pub(super) mod tests {
         let text = std::fs::read_to_string(path).expect("settings were written");
         let saved: Settings = serde_json::from_str(&text).expect("settings parse");
         saved.saved_modes.get(&crate::platform::fake_devices()[0].model_id).cloned()
-    }
-
-    #[gpui::test]
-    fn panel_locks_and_releases_a_video_mode(cx: &mut TestAppContext) {
-        let (player, path) = open_view(cx, "modes");
-        let options = mode_options(&player, cx);
-        assert_eq!(options.resolutions.len(), 2, "the fake device has two sizes");
-        assert!(!read(&player, cx, PlayerView::panel_data).has_saved_mode);
-
-        let smaller = options.resolutions[1];
-        click(&player, cx, PanelAction::ChangeMode(ModeChange::Resolution(smaller)));
-        assert!(read(&player, cx, PlayerView::panel_data).has_saved_mode);
-        assert_eq!(mode_options(&player, cx).resolution, smaller);
-        assert_eq!(saved_mode(&path).map(|saved| saved.height), Some(smaller.height));
-
-        click(&player, cx, PanelAction::SetAutomaticMode(true));
-        assert!(!read(&player, cx, PlayerView::panel_data).has_saved_mode);
-        assert_eq!(mode_options(&player, cx).resolution, options.resolution);
-        assert_eq!(saved_mode(&path), None);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[gpui::test]
-    fn a_new_refresh_rate_moves_the_codec_with_it(cx: &mut TestAppContext) {
-        let (player, path) = open_view(cx, "rates");
-        // The fake device offers 30 fps only as MJPEG.
-        click(&player, cx, PanelAction::ChangeMode(ModeChange::FrameRate(30.0)));
-        let options = mode_options(&player, cx);
-        assert_eq!(options.pixel_formats, [FourCc::MJPEG]);
-        let saved = saved_mode(&path).expect("locked");
-        assert_eq!((saved.height, saved.pixel_format.as_str()), (1080, "dmb1"));
-        assert!((saved.fps - 30.0).abs() < 0.001);
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[gpui::test]
-    fn turning_automatic_off_keeps_the_picture_running(cx: &mut TestAppContext) {
-        let (player, path) = open_view(cx, "keep-mode");
-        let before = mode_options(&player, cx);
-        update(&player, cx, |view, _, cx| {
-            view.apply_panel_action(PanelAction::SetAutomaticMode(false), cx);
-            assert!(view.active.is_some() && !view.is_starting, "no restart");
-        });
-        assert!(read(&player, cx, PlayerView::panel_data).has_saved_mode);
-        assert_eq!(mode_options(&player, cx), before);
-        assert_eq!(saved_mode(&path).map(|saved| saved.height), Some(before.resolution.height));
-        let _ = std::fs::remove_file(path);
     }
 
     /// Opens the named select by clicking it.
@@ -528,9 +319,11 @@ pub(super) mod tests {
         assert_eq!(mode_options(&player, cx).resolution.height, 720);
         assert_eq!(saved_mode(&path).map(|saved| saved.height), Some(720));
 
-        // V steps from 720p to the next listed mode; Shift+V goes back to automatic.
+        // V steps from 720p to the next resolution the select lists, back round to 1080p, and
+        // keeps the codec; Shift+V goes back to automatic.
         press(&player, cx, "v");
-        assert_eq!(saved_mode(&path).map(|saved| saved.pixel_format), Some("dmb1".into()));
+        let saved = saved_mode(&path).expect("a saved mode");
+        assert_eq!((saved.height, saved.pixel_format.as_str()), (1080, "420f"));
         press(&player, cx, "shift-v");
         assert_eq!(saved_mode(&path), None, "back to automatic");
 
@@ -611,8 +404,8 @@ pub(super) mod tests {
 
         let text = std::fs::read_to_string(&path).expect("settings were written");
         let saved: Settings = serde_json::from_str(&text).expect("settings parse");
-        assert_eq!(saved.scaling_mode, "integer");
-        assert_eq!(saved.aspect_override, "4:3");
+        assert_eq!(saved.scaling_mode, ScalingMode::Integer);
+        assert_eq!(saved.aspect_override, AspectOverride::Standard);
         assert!((saved.display_refresh_hz - 60.0).abs() < f64::EPSILON);
         assert!(!saved.allow_compressed_modes);
         assert!((saved.volume - 0.25).abs() < 0.001);
@@ -707,8 +500,8 @@ pub(super) mod tests {
             view.accept_nvidia_folder(PathBuf::from("no such folder"), cx);
         });
         read(&player, cx, |view, _| {
-            assert!(view.settings.nvidia_runtime_folder.is_none());
-            let status = view.status.as_ref().map(|(text, _)| text.as_str());
+            assert!(view.state.settings().nvidia_runtime_folder.is_none());
+            let status = view.state.status_text();
             assert!(status.is_some_and(|text| text.contains("NVVideoEffects.dll")), "{status:?}");
         });
         let _ = std::fs::remove_file(path);
@@ -771,7 +564,7 @@ pub(super) mod tests {
     fn stats_overlay_starts_top_right_and_its_drag_is_saved(cx: &mut TestAppContext) {
         use gpui::{Modifiers, MouseButton, point, px};
         let (player, path) = open_view(cx, "stats-drag");
-        update(&player, cx, |view, _, _| view.show_stats = true);
+        update(&player, cx, |view, _, cx| view.send(Command::ToggleStats, cx));
         let window_size = gpui::size(px(1280.0), px(720.0));
         VisualTestContext::from_window(player.window.into(), cx).simulate_resize(window_size);
         let mut visual = draw(&player, cx);
@@ -809,7 +602,7 @@ pub(super) mod tests {
         let window_size = gpui::size(gpui::px(900.0), gpui::px(600.0));
         VisualTestContext::from_window(player.window.into(), cx).simulate_resize(window_size);
         draw(&player, cx);
-        let remembered = read(&player, cx, |view, _| view.settings.window_size);
+        let remembered = read(&player, cx, |view, _| view.state.settings().window_size);
         let remembered = remembered.expect("size noted after a resize");
         assert!((remembered.width - 900.0).abs() < 1.0, "{remembered:?}");
 
@@ -846,18 +639,6 @@ pub(super) mod tests {
             visual.update(gpui_kit::component::WindowExt::close_dialog);
             draw(&player, cx);
         }
-        let _ = std::fs::remove_file(path);
-    }
-
-    #[gpui::test]
-    fn status_bar_choice_is_saved(cx: &mut TestAppContext) {
-        let (player, path) = open_view(cx, "status-bar");
-        assert!(read(&player, cx, |view, _| view.settings.show_status_bar), "shown by default");
-        update(&player, cx, |view, _, _| view.toggle_status_bar_now());
-        draw(&player, cx);
-        let text = std::fs::read_to_string(&path).expect("settings were written");
-        let saved: Settings = serde_json::from_str(&text).expect("settings parse");
-        assert!(!saved.show_status_bar);
         let _ = std::fs::remove_file(path);
     }
 }

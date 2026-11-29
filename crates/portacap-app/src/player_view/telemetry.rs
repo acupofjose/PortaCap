@@ -65,7 +65,7 @@ impl PlayerView {
             audio_running = audio.is_running,
             audio_buffer_ms = format!("{:.1}", audio.buffered_ms),
             audio_underruns = audio.underrun_count,
-            av_offset_ms = self.audio_control.av_offset_ms(),
+            av_offset_ms = self.state.settings().av_offset_ms,
             "hwtest"
         );
     }

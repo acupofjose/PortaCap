@@ -87,6 +87,13 @@ impl ModeOptions {
             pixel_format,
         })
     }
+
+    /// The resolution after the picked one in [`Self::resolutions`], back to the first after
+    /// the last. `None` if the picked one is not listed.
+    pub fn next_resolution(&self) -> Option<Resolution> {
+        let position = self.resolutions.iter().position(|&listed| listed == self.resolution)?;
+        Some(self.resolutions[(position + 1) % self.resolutions.len()])
+    }
 }
 
 /// The mode to use after `change` is made while `current` is in use. `None` if the device does
@@ -249,6 +256,25 @@ mod tests {
     const FULL_HD: Resolution = Resolution { width: 1920, height: 1080 };
     const QUAD_HD: Resolution = Resolution { width: 2560, height: 1440 };
     const HD: Resolution = Resolution { width: 1280, height: 720 };
+
+    #[test]
+    fn the_next_resolution_steps_down_and_wraps_around() {
+        let modes = vec![
+            mode(0, 1920, 1080, FourCc::YUY2, 60.0),
+            mode(1, 1280, 720, FourCc::YUY2, 60.0),
+            mode(2, 2560, 1440, FourCc::MJPEG, 30.0),
+        ];
+        let options_at = |index: usize| {
+            let current = ModeChoice {
+                mode: modes[index].clone(),
+                frame_rate: modes[index].frame_rate_ranges[0],
+            };
+            ModeOptions::for_choice(&modes, &current).expect("options")
+        };
+        assert_eq!(options_at(2).next_resolution(), Some(FULL_HD));
+        assert_eq!(options_at(0).next_resolution(), Some(HD));
+        assert_eq!(options_at(1).next_resolution(), Some(QUAD_HD));
+    }
 
     /// A mode offering each of `rates` as a fixed rate.
     fn with_rates(index: usize, size: Resolution, format: FourCc, rates: &[f64]) -> VideoMode {

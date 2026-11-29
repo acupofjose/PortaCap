@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-29, iPad demo device, Help entries, interruptions, privacy manifest and keyboard (I1–I4, part).
+Last updated: 2026-11-29, iPad demo device, Help entries, interruptions, privacy manifest and keyboard (I1–I4, part); mode policy, settings and player state (D-023).
 
 ## How this code was written
 
@@ -50,8 +50,8 @@ mode: automatic switch and resolution, refresh rate and codec selects, D-019), *
 (audio input or automatic, sound, volume, delay), **Info** (stats overlay switch, device / HDMI
 signal / audio details, shortcuts). Choices save to `settings.json` at once. Esc, the ✕ or a
 click beside the sheet closes it, and it slides out as it slid in. Code: `settings_sheet.rs`
-(the tabs), `player_view/panel_actions.rs` (what clicks do), `player_view/chrome.rs` (the
-sliding panel and backdrop).
+(the tabs), `player_view/panel_actions.rs` (turns clicks into commands), `player_state.rs`
+(what the commands do), `player_view/chrome.rs` (the sliding panel and backdrop).
 
 The title bar is gpui-kit's (`TitleBar`), drawn in a transparent macOS title area, with buttons
 for the status bar and settings; it is left out in full screen. The status bar (`I`, or the
@@ -366,6 +366,29 @@ How to run the remaining hardware checks: `docs/HARDWARE_TESTS.md` (`scripts/hwt
   volume. Tested on macOS 26 in dark mode with ad-hoc signed images: the window looked as
   intended, also with a second copy mounted. **Not checked:** light mode, macOS 15, a signed
   and notarized image, and a build on the Gitea runner.
+- 2026-11-28, **one mode policy** (D-023, step 1): `capture_core::mode_policy` decides the
+  mode and whether it is the saved one or automatic, and only an automatic session follows the
+  HDMI input. A saved mode the device does not offer now counts as automatic, so the input is
+  followed (before, it never was). `V` steps through the resolutions the select lists. Unit
+  tests (9 new, capture-core), the app tests, clippy and fmt pass. **Not checked on
+  hardware:** following the input under a saved mode the device lost, and `V` on the stick.
+- 2026-11-28, **settings as the only truth** (D-023, step 2): the player no longer keeps its
+  own copies of volume, mute, A/V offset, scaling, aspect and the stats switch, and writes the
+  settings file at most every 500 ms while changes keep coming (once at close). A hand-edited
+  A/V offset outside −5…200 ms is clamped on load. Unit tests (5 new), the app tests, clippy
+  and fmt pass. **Not checked by hand:** holding the volume key, then quitting, keeps the
+  last volume.
+- 2026-11-28, **player state behind commands** (D-023, step 3): `player_state.rs` holds the
+  devices, the session, the permission step, the HDMI input timing, the settings and the
+  status line, with no GPUI and no platform types. Keys, clicks and finished background jobs
+  become commands; `PlayerView` runs the effects and draws. Every finished job carries its
+  session id, so an audio restart or HDMI reading that comes back after a device switch is
+  thrown away, and a start that finishes after its device was unplugged is stopped. Status
+  messages are no longer drawn over the picture while the settings sheet is open. 23 plain
+  tests of the state (4 window tests became plain ones); the window tests, clippy (macOS, Windows,
+  iPad), fmt and a fake-device smoke run pass. **Not checked:** the Windows-only window tests
+  (compiled, not run), and on hardware: unplugging during a start, switching device while the
+  audio input changes.
 - To test without a capture card: run `cargo run -p portacap-app --release` from your own
   Terminal, allow the camera prompt, then open the settings sheet (`,`) and pick a camera.
   The built-in camera is not NV12 60 fps, so expect a "device chose a different mode" notice.

@@ -182,7 +182,8 @@ Acceptance criteria and progress: `STATUS.md`.
 ## 14. Risks and open questions
 
 - GPUI API churn and no current crates.io release → pinned version, GPUI code isolated in
-  `video_view.rs` / `frame_bridge.rs` / `player_view.rs`.
+  `video_view.rs` / `frame_bridge.rs` / `player_view.rs`; the player's rules live apart from
+  it in `player_state.rs` (D-023).
 - Upstream may push `CVPixelBuffer` support out of GPUI's scope → keep an eye on Zed
   discussion #64849.
 - Devices that ignore the frame-rate lock → measure and report.

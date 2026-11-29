@@ -163,7 +163,7 @@ pub fn looks_like_usb2_link(modes: &[VideoMode]) -> bool {
 /// first range that covers the saved rate could turn a saved 30 fps into 60. Only modes from
 /// the device's own list can be returned, so a stale or edited settings file can never ask
 /// AVFoundation for something unsupported.
-fn find_saved_mode(modes: &[VideoMode], saved: &SavedMode) -> Option<ModeChoice> {
+pub(crate) fn find_saved_mode(modes: &[VideoMode], saved: &SavedMode) -> Option<ModeChoice> {
     find_saved_range(modes, saved, |range| is_same_frame_rate(range.max_fps, saved.fps))
         .or_else(|| find_saved_range(modes, saved, |range| range.contains_fps(saved.fps)))
 }

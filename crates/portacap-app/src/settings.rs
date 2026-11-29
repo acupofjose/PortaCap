@@ -3,13 +3,31 @@
 //!
 //! Every field has a default, so an old or partly broken file still loads.
 //! A file that does not parse at all is ignored (and logged), never fatal.
+//!
+//! The settings are the one place the user's choices live (D-023). The video view and the
+//! audio get copies pushed to them; nothing reads a value back from there. Values with limits
+//! change only through the setters here, which keep them inside those limits.
 
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
-use capture_core::{NegotiationPreferences, SavedMode};
+use capture_core::{ModeChoice, NegotiationPreferences, SavedMode};
+use display_geometry::{AspectOverride, ScalingMode};
 use serde::{Deserialize, Serialize};
+
+/// Volume change per key press or button press.
+pub const VOLUME_STEP: f32 = 0.05;
+/// A/V offset change per key press or button press.
+pub const AV_OFFSET_STEP_MS: i32 = 5;
+/// Limits of the A/V offset. The negative end is -5 ms because a lower offset shrinks the
+/// audio buffer target to about 5 ms, which is below what the output callbacks need: the
+/// hardware test measured over 200 underruns (audible dropouts) at -10 ms and none at -5 ms.
+pub const AV_OFFSET_RANGE_MS: std::ops::RangeInclusive<i32> = -5..=200;
+/// Shortest time between two writes of the settings file while settings keep changing (a
+/// held volume key, a dragged overlay). The last change is written once this has passed.
+pub const SAVE_INTERVAL: Duration = Duration::from_millis(500);
 
 /// Lowest frame-rate ceiling accepted from the settings file.
 const MIN_REFRESH_HZ: f64 = 24.0;
@@ -47,10 +65,12 @@ pub struct Settings {
     pub is_muted: bool,
     /// Extra audio delay in milliseconds (negative = less buffering).
     pub av_offset_ms: i32,
-    /// Scaling mode label (see `display_geometry::ScalingMode::label`).
-    pub scaling_mode: String,
-    /// Aspect override label.
-    pub aspect_override: String,
+    /// How the picture fills the window. Stored as its label (`ScalingMode::label`).
+    #[serde(with = "scaling_label")]
+    pub scaling_mode: ScalingMode,
+    /// Aspect ratio forced on the picture, if any. Stored as its label.
+    #[serde(with = "aspect_label")]
+    pub aspect_override: AspectOverride,
     /// Whether MJPEG modes may be chosen automatically.
     pub allow_compressed_modes: bool,
     /// Highest frame rate worth capturing. 120 suits high-refresh displays.
@@ -148,6 +168,17 @@ pub struct SavedModeSetting {
     pub fps: f64,
 }
 
+impl From<&ModeChoice> for SavedModeSetting {
+    fn from(choice: &ModeChoice) -> Self {
+        Self {
+            width: choice.mode.width,
+            height: choice.mode.height,
+            pixel_format: choice.mode.pixel_format.as_text(),
+            fps: choice.requested_fps(),
+        }
+    }
+}
+
 impl From<&SavedModeSetting> for SavedMode {
     fn from(setting: &SavedModeSetting) -> Self {
         SavedMode {
@@ -169,8 +200,8 @@ impl Default for Settings {
             volume: 0.8,
             is_muted: false,
             av_offset_ms: 0,
-            scaling_mode: "fit".into(),
-            aspect_override: "source".into(),
+            scaling_mode: ScalingMode::default(),
+            aspect_override: AspectOverride::default(),
             allow_compressed_modes: true,
             display_refresh_hz: 120.0,
             frame_generation: false,
@@ -213,6 +244,7 @@ impl Settings {
         {
             self.display_refresh_hz = defaults.display_refresh_hz;
         }
+        self.av_offset_ms = clamp_av_offset(self.av_offset_ms);
         self.window_size = self.window_size.and_then(WindowSize::sanitized);
         if !self.stats_overlay.right.is_finite() || !self.stats_overlay.top.is_finite() {
             self.stats_overlay = defaults.stats_overlay;
@@ -239,6 +271,33 @@ impl Settings {
         }
     }
 
+    /// Changes the volume by `step` and turns the sound on, as turning a volume knob does.
+    /// Returns the new volume, kept within 0–1.
+    pub fn change_volume(&mut self, step: f32) -> f32 {
+        let volume = self.volume + if step.is_finite() { step } else { 0.0 };
+        self.volume = volume.clamp(0.0, 1.0);
+        self.is_muted = false;
+        self.volume
+    }
+
+    /// Mutes or unmutes. Returns whether the sound is now muted.
+    pub fn toggle_mute(&mut self) -> bool {
+        self.is_muted = !self.is_muted;
+        self.is_muted
+    }
+
+    /// Changes the A/V offset by `step_ms`. Returns the new offset, kept within
+    /// [`AV_OFFSET_RANGE_MS`].
+    pub fn change_av_offset(&mut self, step_ms: i32) -> i32 {
+        self.av_offset_ms = clamp_av_offset(self.av_offset_ms.saturating_add(step_ms));
+        self.av_offset_ms
+    }
+
+    /// Saves `choice` as the mode for the device model `model_id`.
+    pub fn lock_mode(&mut self, model_id: &str, choice: &ModeChoice) {
+        self.saved_modes.insert(model_id.to_string(), SavedModeSetting::from(choice));
+    }
+
     /// Negotiation preferences for the device with `model_id`.
     pub fn negotiation_preferences(&self, model_id: &str) -> NegotiationPreferences {
         NegotiationPreferences {
@@ -249,6 +308,86 @@ impl Settings {
             allow_compressed: self.allow_compressed_modes,
             saved_mode: self.saved_modes.get(model_id).map(SavedMode::from),
         }
+    }
+}
+
+/// `offset_ms` moved into [`AV_OFFSET_RANGE_MS`].
+fn clamp_av_offset(offset_ms: i32) -> i32 {
+    offset_ms.clamp(*AV_OFFSET_RANGE_MS.start(), *AV_OFFSET_RANGE_MS.end())
+}
+
+/// When to write the settings file: at once after a quiet spell, and at most once per
+/// [`SAVE_INTERVAL`] while changes keep coming, so that the last change is never lost.
+#[derive(Debug)]
+pub struct SaveSchedule {
+    min_interval: Duration,
+    last_save: Option<Instant>,
+    has_unsaved_change: bool,
+}
+
+impl SaveSchedule {
+    /// A schedule writing at most once per `min_interval`.
+    pub fn new(min_interval: Duration) -> Self {
+        Self { min_interval, last_save: None, has_unsaved_change: false }
+    }
+
+    /// Notes a change at `now`. Returns whether to save now.
+    pub fn changed(&mut self, now: Instant) -> bool {
+        self.has_unsaved_change = true;
+        self.is_due(now)
+    }
+
+    /// Whether an unsaved change should be written at `now`.
+    pub fn is_due(&self, now: Instant) -> bool {
+        self.has_unsaved_change
+            && self
+                .last_save
+                .is_none_or(|saved| now.saturating_duration_since(saved) >= self.min_interval)
+    }
+
+    /// Notes that the settings were written at `now`.
+    pub fn saved(&mut self, now: Instant) {
+        self.has_unsaved_change = false;
+        self.last_save = Some(now);
+    }
+}
+
+/// Stores a [`ScalingMode`] as its label; an unknown label loads as the default.
+mod scaling_label {
+    use display_geometry::ScalingMode;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's `with` passes a reference")]
+    pub fn serialize<S: Serializer>(mode: &ScalingMode, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(mode.label())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<ScalingMode, D::Error> {
+        let label = String::deserialize(deserializer)?;
+        Ok(ScalingMode::from_label(&label).unwrap_or_default())
+    }
+}
+
+/// Stores an [`AspectOverride`] as its label; an unknown label loads as the default.
+mod aspect_label {
+    use display_geometry::AspectOverride;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    #[allow(clippy::trivially_copy_pass_by_ref, reason = "serde's `with` passes a reference")]
+    pub fn serialize<S: Serializer>(
+        aspect: &AspectOverride,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(aspect.label())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<AspectOverride, D::Error> {
+        let label = String::deserialize(deserializer)?;
+        Ok(AspectOverride::from_label(&label).unwrap_or_default())
     }
 }
 
@@ -303,7 +442,7 @@ mod tests {
     fn partial_file_fills_in_defaults() {
         let loaded: Settings = serde_json::from_str(r#"{ "volume": 0.3 }"#).expect("valid json");
         assert!((loaded.volume - 0.3).abs() < f32::EPSILON);
-        assert_eq!(loaded.scaling_mode, "fit");
+        assert_eq!(loaded.scaling_mode, ScalingMode::Fit);
         assert!(!loaded.frame_generation, "off unless chosen");
     }
 
@@ -438,5 +577,58 @@ mod tests {
         let text = serde_json::to_string(&settings).expect("serialises");
         let loaded: Settings = serde_json::from_str(&text).expect("parses");
         assert_eq!(loaded, settings);
+    }
+
+    #[test]
+    fn a_hand_edited_av_offset_is_kept_within_its_limits() {
+        let low = Settings { av_offset_ms: -50, ..Settings::default() }.sanitized();
+        let high = Settings { av_offset_ms: 9_999, ..Settings::default() }.sanitized();
+        assert_eq!((low.av_offset_ms, high.av_offset_ms), (-5, 200));
+    }
+
+    #[test]
+    fn scaling_and_aspect_are_stored_as_labels_and_unknown_ones_load_as_defaults() {
+        let settings = Settings {
+            scaling_mode: ScalingMode::Integer,
+            aspect_override: AspectOverride::Standard,
+            ..Settings::default()
+        };
+        let text = serde_json::to_string(&settings).expect("serialises");
+        assert!(text.contains(r#""scaling_mode":"integer""#), "{text}");
+        assert!(text.contains(r#""aspect_override":"4:3""#), "{text}");
+        let unknown = r#"{"scaling_mode":"zoom","aspect_override":"21:9"}"#;
+        let loaded: Settings = serde_json::from_str(unknown).expect("parses");
+        assert_eq!(loaded.scaling_mode, ScalingMode::default());
+        assert_eq!(loaded.aspect_override, AspectOverride::default());
+    }
+
+    #[test]
+    fn the_volume_stays_within_zero_and_one_and_a_change_turns_the_sound_on() {
+        let mut settings = Settings { volume: 0.98, is_muted: true, ..Settings::default() };
+        assert!((settings.change_volume(VOLUME_STEP) - 1.0).abs() < f32::EPSILON);
+        assert!(!settings.is_muted);
+        assert!(settings.change_volume(-5.0).abs() < f32::EPSILON);
+        assert!(settings.change_volume(f32::NAN).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_av_offset_stops_at_its_limits() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.change_av_offset(-AV_OFFSET_STEP_MS * 3), -5);
+        assert_eq!(settings.change_av_offset(i32::MAX), 200);
+    }
+
+    #[test]
+    fn a_first_change_saves_at_once_and_quick_ones_after_it_wait() {
+        let start = Instant::now();
+        let mut schedule = SaveSchedule::new(SAVE_INTERVAL);
+        assert!(!schedule.is_due(start), "nothing changed yet");
+        assert!(schedule.changed(start));
+        schedule.saved(start);
+        let soon = start + Duration::from_millis(100);
+        assert!(!schedule.changed(soon), "too soon after the last save");
+        assert!(schedule.is_due(start + SAVE_INTERVAL), "the last change is written later");
+        schedule.saved(start + SAVE_INTERVAL);
+        assert!(!schedule.is_due(start + SAVE_INTERVAL * 4), "nothing left to write");
     }
 }
